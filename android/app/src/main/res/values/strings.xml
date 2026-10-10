@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FlexClash</string>
+
+    <string name="core_channel_name">内核常驻</string>
+    <string name="core_channel_description">内核运行时的常驻通知</string>
+    <string name="core_notification_title">FlexClash 内核运行中</string>
+    <string name="core_stop_action">停止</string>
+    <string name="vpn_denied">未授予 VPN 授权，无法建立隧道</string>
+</resources>

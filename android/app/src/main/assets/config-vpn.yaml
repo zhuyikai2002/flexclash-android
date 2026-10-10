@@ -1,0 +1,34 @@
+# FlexClash TUN / VPN 模式配置（M5）
+#
+# 相对 mihomo 默认值的关键覆盖见蓝图 ADR-008：
+#   stack                : 默认 TunMips → 改 gvisor（工程以 -tags with_gvisor 编译）
+#   auto-route           : 默认 true → false（路由归 VpnService.Builder）
+#   auto-detect-interface: 默认 true → false（否则出站绑到 tun0，直接回环）
+#   dns-hijack           : 默认 ["0.0.0.0:53"] → []（DNS 走普通 UDP 隧道）
+#   inet6-address        : 默认 fdfe:… → []（Builder 未配 IPv6 路由）
+mixed-port: 7890
+allow-lan: false
+bind-address: 127.0.0.1
+mode: direct
+log-level: info
+ipv6: false
+
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,DIRECT
+
+tun:
+  enable: true
+  stack: gvisor
+  auto-route: false
+  auto-detect-interface: false
+  strict-route: false
+  dns-hijack: []
+  inet6-address: []
+  mtu: 1500
+
+# 保持关闭：DNS 由 VpnService 提供的 DNS 服务器经隧道转发，
+# 出站 socket 统一经 dialer.DefaultSocketHook 保护，避免第二条不受保护的路径。
+dns:
+  enable: false

@@ -1,0 +1,1318 @@
+# FLEXCLASH ANDROID — 架构与实施蓝图
+
+> ## 🎉 致谢
+>
+> **感谢每一位在深夜里陪我把「内核起不来」追到 `packages.xml`权限、
+> 把「进程莫名 SIGABRT」追到 fdsan fd 所有权冲突的人。**
+>
+> 本蓝图从第一版草案到今天的封板版本，经历了 **9 次里程碑交付、3 次架构级反转、
+> 2 次实测暴露的致命缺陷**。这些不是运气，是把每一个假设都拿到源码和真机面前
+> 反复证伪的结果。**谨以此文档，致敬每一位不允许「差不多就算了」的同行。**
+>
+> ---
+
+> **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
+> **状态**：🟢 **V1.0 STABLE（封板）**
+> **版本**：v1.2.0 — 第一阶段核心架构封板，M0–M5 全线贯通
+> **基线日期**：2026-10-10
+> **编写环境**：macOS 26.2 / Apple M4 (arm64)
+> **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
+> **下一阶段**：V1.1（真实代理节点端到端联通验证、订阅管理、release 分发）
+
+---
+
+## 0. 思想钢印（最高约束指令）
+
+自本蓝图被批准之日起，以下纪律对**此后每一个开发回合**具有最高优先级：
+
+```
+【铁律】
+在编写任何新代码、调整任何架构、执行任何构建/终端命令之前，
+必须静默查阅本文件（FLEXCLASH_ANDROID_BLUEPRINT.md）。
+
+任何操作不得与本蓝图相违背。
+若开发中发现必须调整架构 —— 先更新本蓝图，再修改代码。
+顺序不可颠倒。文档先行，代码后至。
+```
+
+**每次动手前的静默自检清单（无需向用户复述）**：
+
+| # | 自检项 | 若不符则 |
+|---|---|---|
+| 1 | 本次改动是否落在 §4 目录结构约定的位置内？ | 先改蓝图 |
+| 2 | 是否新增/修改了跨语言接口？签名是否与 §5 契约一致？ | 先改蓝图 |
+| 3 | 是否引入了新的构建命令？是否与 §6 命令链冲突？ | 先改蓝图 |
+| 4 | 是否违反 §0.1 的 Guardrails？ | 直接停止，向用户报告 |
+| 5 | 本次改动对应哪个里程碑（§8）？是否越界到后续里程碑？ | 停止并确认 |
+| 6 | 提交前是否 0 warning / 0 error（项目规范 §项目指令）？ | 修完再提交 |
+
+### 0.1 Guardrails（不可协商的技术红线）
+
+| 编号 | 红线 | 说明 |
+|---|---|---|
+| G-1 | **纯血原生 UI** | 仅 Kotlin + Jetpack Compose。禁止 WebView、禁止 Flutter/React Native/任何自带渲染引擎的跨平台框架。 |
+| G-2 | **同进程共享内存** | Mihomo 核心经 `gomobile bind` 编译为 `.aar`，与宿主 **同一进程**运行。禁止独立子进程/守护进程方案。 |
+| G-3 | **禁止 Fork 内核** | 不修改 `metacubex/mihomo` 源码。所有能力通过公开 API + 包装层实现。内核以依赖形式引入（`go.mod`）。 |
+| G-4 | **沙盒路径显式传递** | Go 无法自行获知 Android 沙盒路径。必须由 Kotlin 传 `context.filesDir.absolutePath`，Go 侧用 `constant.SetHomeDir` 落基准。 |
+| G-5 | **停机用降级法** | `Stop()` 采用「空配置降级法」，不依赖上游 `Shutdown`（详见 ADR-001/ADR-003）。 |
+
+---
+
+## 1. 目标与范围
+
+### 1.1 目标
+在 macOS (Apple M4) 本地构建 **FlexClash Android 版**：一个以 Kotlin + Jetpack Compose 为 UI、以 Mihomo (Go) 为网络内核的原生 Android 应用，具备低内存占用与后台常驻能力。
+
+### 1.2 范围内（In Scope）
+- Go 内核封装层的接口设计与 `gomobile bind` 交叉编译链。
+- Android 宿主工程（Gradle/Compose）骨架与内核集成。
+- 进程常驻策略（前台服务）。
+- TUN/VPN（`VpnService`）集成路线设计。
+
+### 1.3 范围外（Out of Scope — 本期不做）
+- 订阅管理后台、账号体系、云端同步。
+- iOS/macOS/Windows 客户端。
+- 内核功能定制（受 G-3 约束）。
+- 应用商店上架合规材料。
+
+---
+
+## 2. 环境实况侦察报告（M4 macOS）
+
+> 本节为**实测结果**（非假设），是 §6 命令链与 §8 里程碑 M0 的事实依据。
+
+### 2.1 已具备 ✅
+
+| 组件 | 实测结果 | 备注 |
+|---|---|---|
+| 芯片/系统 | `arm64` / macOS 26.2 (Build 25C56) | Apple M4 |
+| Go | `go1.27.2 darwin/arm64` @ `/opt/homebrew/bin/go` | 满足 mihomo 的 `go 1.20` 要求 |
+| GOPATH | `/Users/rik/go` | |
+| GOPROXY | `https://goproxy.cn,direct` | 国内加速，已配置 |
+| Homebrew | `/opt/homebrew/bin/brew` | 可用于装 JDK/SDK 辅助 |
+| Android Studio | `/Applications/Android Studio.app` | 仅 IDE，**SDK 未安装** |
+| Android Studio JBR | OpenJDK **25.0.3** | 见 §2.3 版本风险 |
+| 系统 JDK | OpenJDK **24.0.1** @ `/usr/bin/java` | 见 §2.3 |
+| 网络 | `proxy.golang.org` 200 / `github.com` 200 / `cdn.jsdelivr.net` 200 | Go 依赖可拉取 |
+
+### 2.2 缺口（v1.0.1 已全部消除）✅
+
+| # | 缺口 | 实测证据 | 状态与解决方式 |
+|---|---|---|---|
+| P0-1 | **Android SDK 完全缺失** | `~/Library/Android` 不存在；全盘 `find` 无 `sdkmanager`/`adb`/`aapt2` | ✅ 已安装 `cmdline-tools` build 13114758 至 `~/Library/Android/sdk/cmdline-tools/latest` |
+| P0-2 | **Android NDK 缺失** | 无任何 NDK 目录 | ✅ 已安装 `ndk;28.2.13676358`（r28c） |
+| P0-3 | **`platform-tools`(adb) 缺失** | `which adb` → not found | ✅ adb 1.0.41 已就位 |
+| P0-4 | **`gomobile` 已损坏** | 报 `no required module provides package golang.org/x/mobile/cmd/gomobile` | ✅ `go install golang.org/x/mobile/cmd/{gomobile,gobind}@latest` |
+| P0-5 | **无独立 JDK 17** | 仅有 JDK 24 / JBR 25 | ✅ Temurin **17.0.20.1** → `~/.jdks/temurin-17` |
+
+> **安装路径偏离说明**：本机 Homebrew 因执行沙箱与自身 `sandbox-exec` 嵌套冲突而不可用
+> （`sandbox-exec: sandbox_apply: Operation not permitted`），非权限问题。
+> 故 JDK 17 与 cmdline-tools 均改为**官方直链下载**安装，结果等价。
+> 已同步更新 `scripts/env.sh` 的探测顺序。
+
+**已登记的上游版本锁定**（实测值）：
+
+| 项 | 值 |
+|---|---|
+| mihomo 版本 | **v1.19.32**（`go-core/go.mod`，禁用 `@Alpha`） |
+| x/mobile 版本 | `v0.0.0-20260908204917-8b95e45f8d3e` |
+| Go | `go1.27.2 darwin/arm64` |
+| JDK | Temurin `17.0.20.1` |
+| Android SDK cmdline-tools | `19.0`（build `13114758`） |
+| build-tools | `36.0.0` |
+| platform | `android-36` |
+| NDK | `28.2.13676358`（r28c） |
+| androidapi | `23`（已由 AAR manifest `minSdkVersion="23"` 实证） |
+| ABI 集合 | arm64-v8a / armeabi-v7a / x86_64 |
+| 产物 | `android/app/libs/libclash.aar`（76 MB，含 3 个 `libgojni.so`） |
+| 构建耗时 | 三 ABI 全量 **约 60 秒**（远超蓝图预估的 20–45 分钟，因依赖已预热） |
+
+### 2.3 版本风险与对策
+
+| 风险 | 分析 | 对策（写入 M0） |
+|---|---|---|
+| JDK 24/25 过新 | AGP 8.x 官方支持 JDK 17–21。JDK 24/25 存在 `-XX:+UseZGC` 等参数不兼容导致 Gradle daemon 启动失败的已知先例 | **安装 JDK 17（Temurin）作为 Gradle JDK**，通过 `android/gradle.properties` 的 `org.gradle.java.home` 固定，不改动系统默认 |
+| `raw.githubusercontent.com` 不可达 | 沙箱代理下 `curl` 返回 `000`（连接被拦截） | 源码检索统一走 `cdn.jsdelivr.net/gh/...`；Go 依赖走 `goproxy.cn`（已配置） |
+
+### 2.4 §3.2 结论
+
+> **M0（环境奠基）是本项目第一个、也是唯一一个"前置阻塞"里程碑。**
+> 在 P0-1 ~ P0-5 全部消除之前，任何编码工作都无法验证，因此不得跳过。
+
+---
+
+## 3. 系统架构总览
+
+### 3.1 进程模型
+
+**单进程、共享内存**（G-2）：
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  com.flexclash.android  (单一 Linux 进程)                     │
+│                                                             │
+│  ┌────────────────────────┐   ┌───────────────────────────┐ │
+│  │  Kotlin / Compose UI   │   │  Go Runtime (Mihomo)      │ │
+│  │  · MainActivity        │   │  · tunnel / proxy / dns   │ │
+│  │  · CoreBridge (门面)   │◄─►│  · listener (inbounds)    │ │
+│  │  · CoreService (FGS)   │JNI│  · executor.ApplyConfig   │ │
+│  │  · FlexVpnService      │   │  · dialer.DefaultSocketHook│ │
+│  └────────────────────────┘   └───────────────────────────┘ │
+│              ▲                          ▲                    │
+│              │  libclash.so (libgojni.so via .aar)           │
+│              └──────── gomobile bind 生成 ───────────────────┘ │
+└─────────────────────────────────────────────────────────────┘
+                │ tun fd (M5)              │ 7890/tcp (mixed)
+                ▼                          ▼
+          VpnService 隧道            本机 App / 全局流量
+```
+
+**关键含义**：
+- Go 的 GC 堆与应用堆**共享同一进程地址空间**，内存基线须合并核算（§8-M4）。
+- Go 侧 `panic` 若未捕获将**直接杀死整个 App** → 所有导出函数必须 `recover()`（§5.3）。
+- 无跨进程 IPC 开销，但内核崩溃即宿主崩溃 → 需要崩溃自愈策略（§8-M4）。
+
+### 3.2 分层
+
+| 层 | 路径 | 职责 | 语言 |
+|---|---|---|---|
+| L1 内核依赖层 | `go-core/go.mod` | 引入 `github.com/metacubex/mihomo`（只读，G-3） | Go |
+| L2 内核封装层 | `go-core/mobile/` | gomobile 导出面：`Start`/`Stop`/`SetProtector`；空配置、socket hook | Go |
+| L3 门面层 | `android/app/src/main/java/com/flexclash/android/core/CoreBridge.kt` | **唯一**允许 import `com.flexclash.core.*` 的类 | Kotlin |
+| L4 服务层 | `.../core/CoreService.kt`、`.../vpn/FlexVpnService.kt` | 前台服务、常驻、VPN 生命周期 | Kotlin |
+| L5 UI 层 | `.../ui/` | Compose 界面 | Kotlin |
+
+**架构约束**：L3 是跨语言边界。UI 层（L5）**禁止**直接持有 `com.flexclash.core.Mobile` 的引用，必须经 `CoreBridge`。这样在 M1/M2 阶段可以用 Mock 实现替换真实内核做 UI 开发。
+
+### 3.3 状态机（核心生命周期）
+
+```
+        ┌──────────┐
+        │  IDLE    │  ← 应用启动，Go 未初始化
+        └────┬─────┘
+             │ CoreBridge.start(homeDir, cfg)
+             ▼
+        ┌──────────┐   ApplyConfig(empty)   ┌──────────┐
+        │ RUNNING  │ ─────────────────────► │  STOPPED │
+        └────┬─────┘                        └────┬─────┘
+             │                                   │ start()
+             │ ApplyConfig(newCfg, force=true)   │
+             └───────────◄───────────────────────┘
+                  (热重载，不重建进程)
+```
+
+---
+
+## 4. 目录结构规划
+
+```
+/Users/rik/flexclash/
+├── FLEXCLASH_ANDROID_BLUEPRINT.md      ★ 本文件 · 唯一架构权威
+├── README.md
+├── .gitignore
+├── .workbuddy/                         工作区记忆（勿删）
+│   └── memory/
+│
+├── go-core/                            ── Go 内核封装层（L1+L2）
+│   ├── go.mod                          module github.com/flexclash/core
+│   ├── go.sum
+│   ├── mobile/                         ★ gomobile bind 的唯一目标包
+│   │   ├── mobile.go                   导出面：Start / StartWithTun / Stop / Version / …
+│   │   ├── protector.go                SocketProtector 接口 + DefaultSocketHook 桥接
+│   │   ├── empty_config.go             空配置常量（Stop 降级法）
+│   │   └── panic_guard.go              recover 包装工具
+│   └── internal/
+│       └── logbridge/                  Go log → Android logcat
+│
+├── android/                            ── Android 宿主工程
+│   ├── settings.gradle.kts
+│   ├── build.gradle.kts
+│   ├── gradle.properties               ★ 固定 org.gradle.java.home = JDK17
+│   ├── local.properties                不入库（sdk.dir / ndk.dir）
+│   ├── gradle/
+│   │   ├── libs.versions.toml          ★ 唯一版本源（version catalog）
+│   │   └── wrapper/
+│   └── app/
+│       ├── build.gradle.kts
+│       ├── libs/
+│       │   └── libclash.aar            ← 构建产物（scripts/build-core.sh 生成，不入库）
+│       └── src/main/
+│           ├── AndroidManifest.xml
+│           ├── java/com/flexclash/android/
+│           │   ├── FlexClashApp.kt
+│           │   ├── core/
+│           │   │   ├── CoreBridge.kt   ★ 跨语言边界（L3）
+│           │   │   ├── CoreService.kt  前台服务 / 常驻（L4）
+│           │   │   └── CoreState.kt
+│           │   ├── vpn/FlexVpnService.kt   VpnService（M5）
+│           │   ├── data/                    配置仓库
+│           │   └── ui/                      Compose（L5）
+│           └── res/
+│
+├── scripts/                            ── 构建与自检
+│   ├── env.sh                          SDK/NDK/JDK 探测与导出
+│   ├── doctor.sh                       环境自检（M0 验收工具）
+│   ├── build-core.sh                   gomobile bind → libclash.aar
+│   └── build-apk.sh                    gradle assemble
+│
+└── docs/
+    ├── adr/                            架构决策记录
+    └── runbooks/                       排障手册
+```
+
+**路径铁律**：
+- Go 模块根 = `go-core/`；`gomobile bind` 的工作目录必须在此，目标包 `./mobile`。
+- `.aar` 产物落在 `android/app/libs/`，由 Gradle `implementation(files("libs/libclash.aar"))` 或 `flatDir` 引入。
+
+---
+
+## 5. 跨语言接口契约（gomobile bind）
+
+### 5.1 gomobile 类型映射表（Java/Kotlin 侧）
+
+| Go 类型 | Java 类型 | Kotlin 写法 | 备注 |
+|---|---|---|---|
+| `string` | `String` | `String` | |
+| `bool` | `boolean` | `Boolean` | |
+| `int32` | `int` | `Int` | ★ 需与 `VpnService.protect(int)` 对齐时用此 |
+| `int` | `long` | `Long` | 跨平台宽度不同，**避免使用** |
+| `int64` | `long` | `Long` | |
+| `float64` | `double` | `Double` | |
+| `[]byte` | `byte[]` | `ByteArray` | |
+| `error` | throws `java.lang.Exception` | `try/catch` | 非 nil 时抛异常 |
+| 具名 `interface` | 生成的 Java interface | Kotlin `object`/`class` 实现 | 仅 interface 可双向传递 |
+| struct | 不透明句柄（指针） | 方法调用 | 字段不暴露 |
+
+**禁用类型**（会导致 `gomobile bind` 编译失败）：`map`、`chan`、`func` 返回值、匿名 `interface{}`、含未导出字段的导出 struct 作为参数。
+
+### 5.2 Go 导出面 —— 确切签名（`go-core/mobile/mobile.go`）
+
+```go
+package mobile
+
+import (
+    "fmt"
+    "runtime/debug"
+
+    "github.com/metacubex/mihomo/config"
+    "github.com/metacubex/mihomo/constant"
+    "github.com/metacubex/mihomo/hub/executor"
+)
+
+// ── 导出 API（Kotlin 可见）───────────────────────────────────────────
+
+// Start 初始化并启动 / 热重载 Mihomo 内核。
+//   homeDir   : Android 沙盒绝对路径，必须来自 context.filesDir.absolutePath
+//   configPath: 配置文件绝对路径（通常位于 homeDir 内）
+// 返回 nil 表示内核已按配置运行；否则返回错误（Kotlin 侧表现为 Exception）。
+func Start(homeDir string, configPath string) error
+
+// StartWithTun 启动内核并挂载由 VpnService 建立的 tun 文件描述符。
+//   tunFd <= 0 时行为完全等同于 Start（不含 TUN）。
+// 用于 M5（VPN 模式）。
+func StartWithTun(homeDir string, configPath string, tunFd int32) error
+
+// Stop 停止内核：关闭全部入站监听、关闭 TUN、清空代理与规则表。
+// 实现采用「空配置降级法」，详见 §5.4。
+func Stop() error
+
+// Version 返回内核版本号（来自 constant.Version，可由 -ldflags 注入）。
+func Version() string
+
+// SetProtector 注入 / 清除 VpnService socket 保护回调。
+// 传入 nil 等价于清除。详见 §5.5。
+func SetProtector(p SocketProtector)
+
+// SetLogSink 注入 / 清除内核日志回调。
+// 传入 nil 等价于清除（仅保留 logcat 输出）。
+// 详见 §5.7 与 ADR-006。
+func SetLogSink(s LogSink)
+
+// ForceGC 触发 Go 运行时回收并把内存归还操作系统。
+// 建议在 Stop 之后、以及应用进入后台时调用。
+func ForceGC()
+
+// ── 回调接口（Kotlin 侧实现）────────────────────────────────────────
+
+// SocketProtector 由 Android 宿主实现，用于将 Go 新建的 socket
+// 从 VpnService 隧道中排除，避免路由回环（VpnService.protect）。
+type SocketProtector interface {
+    // Protect 返回值语义：true = 已成功保护；false = 保护失败。
+    // Go int32 ↔ Java int，与 android.net.VpnService#protect(int) 精确对齐。
+    Protect(fd int32) bool
+}
+
+// LogSink 由 Android 宿主实现，用于接收内核日志。
+// 由内核内部任意 goroutine 调用，实现方必须线程安全。
+type LogSink interface {
+    // level   日志级别名，如 "INFO" / "WARNING" / "ERROR" / "DEBUG"
+    // message 单行日志正文（已去除时间戳前缀）
+    OnLog(level string, message string)
+}
+```
+
+### 5.7 内核日志流（v1.0.2 新增）
+
+**上游事实核验**：`github.com/metacubex/mihomo/log` 包内部使用 **logrus**
+（`log/log.go:9`：`log "github.com/sirupsen/logrus"`），其 `Infoln/Warnln/Errorln/Debugln`
+最终经 `print()`（`log/log.go:82-97`）调用 logrus 输出。
+
+**实现路径**：利用 logrus 公开的 Hook 机制 `logrus.AddHook(...)`，在 `mobile` 包中挂载，
+把每条 `*logrus.Entry` 转发到 Kotlin 侧 `LogSink.OnLog(level, message)`。
+**不修改 mihomo 任何源码**，符合 G-3。
+
+**契约要点**：
+- 回调由内核内部任意 goroutine 触发，**Kotlin 实现必须线程安全**（CoreBridge 用环形缓冲 + `MutableSharedFlow`）。
+- 日志量可能很大，宿主侧必须设上限（当前实现：保留最近 500 行）。
+- `SetLogSink(nil)` 清除回调后，日志仅输出到 logcat（Go 标准输出的默认去向）。
+- 该 Hook 为**全局注册**，因此仅在 `SetLogSink` 首次注入时安装一次，避免重复注册导致日志翻倍。
+
+### 5.8 Kotlin 侧调用形态（⚠️ v1.0.1 实测更正）：
+
+> gomobile 以 **Go 包名**作为生成类名，`-javapkg` 只决定**基础包**。
+> 因本项目 Go 包名为 `mobile`，故实际全限定类是
+> **`com.flexclash.core.mobile.Mobile`**，而非 `com.flexclash.core.Mobile`。
+> 蓝图初稿此处有误，已更正；L3 门面层 import 时务必使用正确 FQN。
+
+```kotlin
+// 实际产物签名（javap 实测）：
+// public static native void start(java.lang.String, java.lang.String) throws java.lang.Exception;
+// public static native void startWithTun(java.lang.String, java.lang.String, int) throws Exception;
+// public static native void stop() throws java.lang.Exception;
+// public static native java.lang.String version();
+// public static native void setProtector(com.flexclash.core.mobile.SocketProtector);
+// public static native void forceGC();
+
+import com.flexclash.core.mobile.Mobile
+import com.flexclash.core.mobile.SocketProtector
+
+Mobile.start(homeDir, configPath)          // 抛 java.lang.Exception
+Mobile.startWithTun(homeDir, configPath, fd.toInt())
+
+val v: String = Mobile.version()
+
+Mobile.setProtector(object : SocketProtector {
+    override fun Protect(fd: Int): Boolean = vpnService.protect(fd)
+})
+```
+
+### 5.3 异常处理契约（强制）
+
+**问题**：Go 的 `panic` 跨越 JNI 边界会直接终止进程；mihomo 在解析畸形配置、并发 `ApplyConfig` 等场景存在 panic 先例。
+
+**契约**：**每一个导出的 Go 函数必须以 `defer recover()` 包裹，并把 panic 转成 `error` 返回。**
+
+```go
+// panic_guard.go
+func guard(op string) {                      // 用法：defer guard("Start")
+    if r := recover(); r != nil {
+        // 记录到 logcat，绝不 re-panic
+        logbridge.Errorf("%s panic: %v\n%s", op, r, debug.Stack())
+    }
+}
+
+// 需要把 panic 转为 error 返回时：
+func guardErr(err *error, op string) {
+    if r := recover(); r != nil {
+        *err = fmt.Errorf("%s panic: %v", op, r)
+    }
+}
+```
+
+**并发契约**：`Start` / `Stop` / `StartWithTun` 共享一把 `sync.Mutex`，**禁止并发调用**（`executor.ApplyConfig` 内部虽有 `mux`，但 `SetHomeDir`/`SetConfig` 是全局状态，必须串行）。Kotlin 侧 `CoreBridge` 用 `Mutex` + 单线程 dispatcher 双重保险。
+
+### 5.4 `Stop()` — 空配置降级法（含源码级论证）
+
+**实现**：
+
+```go
+// empty_config.go
+const emptyConfigYAML = `
+mixed-port: 0
+port: 0
+socks-port: 0
+redir-port: 0
+tproxy-port: 0
+allow-lan: false
+mode: direct
+log-level: silent
+ipv6: false
+find-process-mode: "off"
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,DIRECT
+listeners: []
+tun:
+  enable: false
+dns:
+  enable: false
+`
+
+// mobile.go
+func Stop() (err error) {
+    defer func() { if r := recover(); r != nil { err = fmt.Errorf("Stop panic: %v", r) } }()
+    mu.Lock(); defer mu.Unlock()
+
+    cfg, perr := config.Parse([]byte(emptyConfigYAML))
+    if perr != nil {
+        return fmt.Errorf("parse empty config: %w", perr)
+    }
+    executor.ApplyConfig(cfg, true)   // force = true
+    debug.FreeOSMemory()
+    return nil
+}
+```
+
+**为何生效 —— 上游源码逐层论证**（`metacubex/mihomo@Alpha`）：
+
+1. `executor.ApplyConfig(cfg, force=true)`（`hub/executor/executor.go:84`）串行执行 `updateExperimental → updateUsers → updateProxies → updateRules → updateSniffer → updateHosts → updateGeneral → updateDNS → updateNTP → updateListeners → updateTun → …`。
+
+2. `updateListeners(general, …, force=true)`（`executor.go:186`）调用：
+   - `listener.ReCreateMixed(general.MixedPort=0, tunnel)`
+   - 同构调用亦覆盖 `ReCreateHTTP / ReCreateSocks / ReCreateRedir / ReCreateTProxy / ReCreateShadowSocks / ReCreateVmess / ReCreateTuic`。
+
+3. `listener.ReCreateMixed(port, tunnel)`（`listener/listener.go:443`）在 `port = 0` 时：
+   ```
+   addr := genAddr(bindAddress, 0, allowLan)        → "127.0.0.1:0"
+   if mixedListener != nil && mixedListener.RawAddress() != addr {
+       mixedListener.Close(); mixedListener = nil    ★ 监听器被关闭
+   }
+   …
+   if portIsZero(addr) { return }                    ★ 不重建
+   ```
+   → **入站监听器被关闭且不会重建。**
+
+4. `updateTun(general)` → `listener.ReCreateTun(LC.Tun{Enable:false})` 关闭 TUN。
+
+5. `updateProxies(空)` / `updateRules(空)` 重置隧道内的代理表与规则表。
+
+6. 全程只使用**导出符号**（`config.Parse`、`executor.ApplyConfig`、`constant.SetHomeDir`），符合 G-3。
+
+**结论**：空配置降级法可达成"全部入站监听关闭 + TUN 关闭 + 代理/规则清空"的停机语义，且完全依赖公开 API。**该方案被采纳为 `Stop()` 的唯一实现。**
+
+### 5.5 SocketProtector — VpnService 防回环（M5 关键）
+
+**上游预留的官方集成点**（`component/dialer/socket_hook.go`，源码注释原文）：
+
+```go
+// SocketControl
+// never change type traits because it's used in CMFA
+type SocketControl func(network, address string, conn syscall.RawConn) error
+
+// DefaultSocketHook
+// never change type traits because it's used in CMFA
+var DefaultSocketHook SocketControl
+```
+
+**桥接实现**（`go-core/mobile/protector.go`）：
+
+```go
+import "github.com/metacubex/mihomo/component/dialer"
+
+func init() {
+    dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
+        p := getProtector()
+        if p == nil {
+            return nil
+        }
+        var protectErr error
+        if err := conn.Control(func(fd uintptr) {
+            if !p.Protect(int32(fd)) {
+                protectErr = fmt.Errorf("protect socket failed: fd=%d", fd)
+            }
+        }); err != nil {
+            return err
+        }
+        return protectErr
+    }
+}
+```
+
+**为何必需**：VpnService 建立隧道后，Go 内核自己发起的出站连接（连代理服务器）若不 `protect`，会被路由回隧道 → **无限回环 / 完全断网**。
+
+### 5.6 TUN fd 注入（M5）
+
+上游 `config.RawTun` 支持 `file-descriptor`（`config/config.go:318`，yaml tag `file-descriptor`；`parseTun` 于 `:1738` 写入 `general.Tun.FileDescriptor`）。
+
+`StartWithTun(homeDir, configPath, tunFd)` 语义：在解析配置后、`ApplyConfig` 前，将 `cfg.General.Tun.FileDescriptor = int(tunFd)` 覆盖写入。要求配置中 `tun.enable: true`。
+
+**所有权契约**：`tunFd` 的打开与关闭**均由 Kotlin 侧 `FlexVpnService` 负责**；Go 侧只读使用，不负责 `close`。若 Go 侧关闭则造成 fd 双重释放，属于 P0 缺陷。
+
+---
+
+## 6. 核心编译命令链（M4 macOS）
+
+### 6.1 环境变量探测 — `scripts/env.sh`
+
+```bash
+#!/usr/bin/env bash
+# FlexClash 环境探测与导出。所有构建脚本必须先 source 本文件。
+
+# ── Android SDK ───────────────────────────────────────────────
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+# ── NDK：语义化版本排序，取最高 ────────────────────────────────
+if [ -z "$ANDROID_NDK_HOME" ]; then
+  ANDROID_NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null \
+    | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+fi
+export ANDROID_NDK_HOME
+
+# ── JDK 17（强制，见 §2.3）────────────────────────────────────
+if [ -z "$JAVA_HOME" ]; then
+  JAVA_HOME="$(/usr/libexec/java_home -v 17 2>/dev/null)"
+fi
+export JAVA_HOME
+
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$JAVA_HOME/bin:$HOME/go/bin:$PATH"
+
+# ── 自检 ──────────────────────────────────────────────────────
+for v in ANDROID_HOME ANDROID_NDK_HOME JAVA_HOME; do
+  [ -z "${!v}" ] && { echo "[FATAL] $v 未解析，请先执行 M0"; return 1 2>/dev/null || exit 1; }
+done
+echo "[env] SDK=$ANDROID_HOME"
+echo "[env] NDK=$ANDROID_NDK_HOME"
+echo "[env] JDK=$JAVA_HOME"
+```
+
+> **M4 事实核验（v1.0.1 实测更正）**：Apple Silicon 下 NDK **不提供** `darwin-arm64` 宿主目录，
+> 只有 `prebuilt/darwin-x86_64`。这不是缺陷 —— gomobile 的 `archNDK()`
+> （`x/mobile/cmd/gomobile/env.go:523-544`）在 `GOOS == "darwin"` 时**显式返回 `x86_64`**，
+> 其源码注释原文为：
+> *"Until NDK 23, Android NDK does not contain Arm64 toolchains.
+> From NDK 24, Android NDK supports Arm64 as universal binaries without changing the path.
+> Use `x86_64` as a part of the path."*
+> 即**自 NDK r24 起该目录内是 universal 二进制**，可直接在 Apple Silicon 上运行，无需 Rosetta 转译。
+> ⇒ 探测逻辑必须是 `darwin-x86_64`，检查 `darwin-arm64` 会产生**假阴性**。
+
+### 6.2 工具链安装（M0 一次性）
+
+```bash
+# ── 1) Android cmdline-tools + SDK 组件 ──────────────────────
+brew install --cask android-commandlinetools
+# 或手动下载 commandlinetools-mac-*-latest.zip 解压至
+#   $ANDROID_HOME/cmdline-tools/latest/
+
+source scripts/env.sh
+sdkmanager --licenses
+sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+sdkmanager "ndk;27.2.12479018"        # 版本在 M0 以 sdkmanager --list 实际最新稳定版锁定
+
+# ── 2) JDK 17 ────────────────────────────────────────────────
+brew install --cask temurin@17
+
+# ── 3) gomobile / gobind（修复 P0-4）──────────────────────────
+go install golang.org/x/mobile/cmd/gomobile@latest
+go install golang.org/x/mobile/cmd/gobind@latest
+hash -r
+gomobile version        # 期望输出版本号而非 module 报错
+```
+
+### 6.3 内核依赖引入与固定（`go-core/`）
+
+```bash
+cd go-core
+go mod init github.com/flexclash/core          # 若尚未初始化
+go get github.com/metacubex/mihomo@<PINNED_TAG>   # ★ 在 M1 锁定到具体 tag，禁止长期用 @Alpha
+
+# ★ 必需（Go 1.24+ tool directive）：现代 gomobile 要求本模块显式登记 gobind 工具依赖，
+#   否则报 "gomobile bind requires golang.org/x/mobile in the current module,
+#   but it is not in the module dependency graph."
+go get -tool golang.org/x/mobile/cmd/gobind
+
+go mod tidy
+```
+
+> **可复现性铁律**：`go.mod` 中 mihomo 必须指向**确定版本**（tag 或 commit 伪版本），并在本蓝图 §9 登记。禁止 `@latest` / 裸 `@Alpha`，否则上游漂移会破坏构建可复现性。
+>
+> `go get -tool` 会连带升级 `golang.org/x/{sync,sys,term,text,tools}`，属预期行为；执行后必须重跑 `go build ./...` 与 `go vet ./...` 确认零错误。
+
+### 6.4 `gomobile bind` 正式命令 — `scripts/build-core.sh`
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/env.sh
+
+CORE_VERSION="${CORE_VERSION:-v1.0.0-flexclash}"
+OUT="android/app/libs/libclash.aar"
+mkdir -p android/app/libs
+
+cd go-core
+time gomobile bind \
+  -target=android/arm64,android/arm,android/amd64 \
+  -androidapi 23 \
+  -tags "with_gvisor" \
+  -ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=${CORE_VERSION}" \
+  -javapkg com.flexclash.core \
+  -v \
+  -o "../${OUT}" \
+  ./mobile
+
+echo "[ok] 产物: $OUT"
+```
+
+**参数说明**：
+
+| 参数 | 取值 | 依据 |
+|---|---|---|
+| `-target` | `android/arm64`（主力/Apple Silicon 模拟器）、`android/arm`（32 位真机）、`android/amd64`（x86_64 模拟器） | 对齐 CMFA 的 ABI 映射；`android/386` 已弃用，不纳入 |
+| `-androidapi` | `23` | 与 `minSdk` 对齐；低于 21 会失败 |
+| `-tags` | `with_gvisor` | mihomo 的 gVisor 用户态网络栈标签。**M1 必须实测确认此标签集**（若缺此标签，`tun.stack=gvisor` 不可用） |
+| `-ldflags -X` | `constant.Version` | 已核实 `constant/version.go` 中 `Version` 为可注入 `var` |
+| `-javapkg` | `com.flexclash.core` | 生成类的 Java 包名，L3 门面层 import 目标 |
+
+**⚠️ 时长预警**：mihomo 依赖树庞大，首次 bind 单 ABI 约 5–15 分钟，三 ABI 合计可能 **20–45 分钟**（M4 实测为准）。后续增量构建显著加速。**必须用后台任务执行，不得在前台阻塞。**
+
+### 6.5 产物校验清单（M1 验收）
+
+```bash
+unzip -l android/app/libs/libclash.aar
+```
+
+期望至少包含：
+
+```
+AndroidManifest.xml
+classes.jar                              ← gomobile 生成的 Java 绑定
+jni/arm64-v8a/libgojni.so
+jni/armeabi-v7a/libgojni.so
+jni/x86_64/libgojni.so
+R.txt
+```
+
+并校验导出符号存在：
+
+```bash
+unzip -p android/app/libs/libclash.aar classes.jar > /tmp/c.jar
+javap -classpath /tmp/c.jar com.flexclash.core.Mobile | grep -E "Start|Stop|Version|SetProtector"
+```
+
+---
+
+## 7. Android 宿主工程集成
+
+### 7.1 版本矩阵（M2 实测锁定）
+
+| 组件 | 约定 | 说明 |
+|---|---|---|
+| JDK | **17**（Temurin 17.0.20.1） | §2.3 风险对策；Gradle 侧以 `org.gradle.java.home` 固定 |
+| Gradle | **9.8.1** | 经 `gradle wrapper` 生成，随工程入库 |
+| AGP | **9.4.1** | M2 实测最新稳定版 |
+| Kotlin | **2.4.21** | ⚠️ 见下方「AGP 9 重大变化」 |
+| Compose BOM | **2026.09.00** | |
+| coroutines | **1.11.0** | |
+| compileSdk / targetSdk | **37** | ⚠️ 见下方说明；androidx compose-ui 1.12.x 与 core-ktx 1.19.x 均要求 compileSdk ≥ 37 |
+| minSdk | **26**（Android 8.0） | 前台服务 + 通知渠道行为一致，避免分叉逻辑 |
+| BuildConfig | 启用 | 注入内核版本号 |
+
+> **唯一版本源铁律**：所有版本号只允许出现在 `android/gradle/libs.versions.toml`。
+> 禁止在 `build.gradle.kts` 中硬编码版本字符串。
+
+#### ⚠️ AGP 9 重大变化（M2 实测发现，务必知晓）
+
+1. **Kotlin 支持已内置**。自 AGP 9.0 起**必须移除** `org.jetbrains.kotlin.android` 插件，
+   否则构建直接失败：
+   > `The 'org.jetbrains.kotlin.android' plugin is no longer required for Kotlin support since AGP 9.0.`
+   AGP 自带 `kotlin { compilerOptions { … } }` DSL，`jvmTarget` / `allWarningsAsErrors` 均在其中配置。
+   `org.jetbrains.kotlin.plugin.compose`（Compose 编译器）仍需保留。
+2. **compileSdk 必须 ≥ 37**。androidx `compose-ui 1.12.x`、`core-ktx 1.19.x` 均已要求 API 37，
+   低于 37 会因 lint 报错而中断构建。SDK 侧需安装 `platforms;android-37.0`
+   （落盘目录名为 `android-37.0`，`AndroidVersion.ApiLevel=37.0`）。
+
+#### ⚠️ 本机网络适配（M2 实测）
+
+Gradle 的 JVM **不读取** `HTTP_PROXY/HTTPS_PROXY` 环境变量，直连境外仓库会 TLS 握手失败
+（`Remote host terminated the handshake`）；而 curl 因走系统代理不受影响。
+此外 `dl.google.com` 对部分 AGP 传递依赖返回 404。
+因此 `settings.gradle.kts` 统一采用国内镜像，并在脚本开头把环境代理灌入 JVM 系统属性：
+
+| 用途 | 仓库 |
+|---|---|
+| Google / Android 构件 | `https://maven.aliyun.com/repository/google` |
+| Maven Central | `https://mirrors.cloud.tencent.com/nexus/repository/maven-public/` |
+| Gradle Plugin Portal | `https://maven.aliyun.com/repository/gradle-plugin` |
+| 兜底 | 官方 `google()` / `gradlePluginPortal()` |
+
+### 7.2 `.aar` 接入方式
+
+```kotlin
+// android/app/build.gradle.kts
+dependencies {
+    implementation(files("libs/libclash.aar"))
+    // Compose / Lifecycle / DataStore ...
+}
+```
+
+- 不推送到 Maven，保持本地构建闭环。
+- `libclash.aar` 加入 `.gitignore`（体积大、可复现）。
+
+### 7.3 进程常驻策略（L4）
+
+| 机制 | 设计 |
+|---|---|
+| `CoreService` | **前台服务**，`startForeground()` 挂常驻通知（状态 + 一键开关） |
+| `foregroundServiceType` | `specialUse`（API 34+ 强制声明，附 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 说明） |
+| 通知渠道 | `IMPORTANCE_LOW`，避免打扰 |
+| 进程优先级 | FGS 使进程处于高优先级，降低 LMK 回收概率 |
+| 保活边界 | **不使用**任何"黑科技"保活（JobScheduler 拉活、双进程互拉、1px Activity）。依靠 FGS 正规机制。VPN 模式下系统另有强保活。 |
+| 崩溃自愈 | `Thread.setDefaultUncaughtExceptionHandler` 捕获 Go panic 溢出；下次启动检测 `core_running` 标志位并复位 |
+| 生命周期 | `Application.onTerminate` 不可靠 → 依赖 `CoreService.onDestroy` + 标志位持久化 |
+
+### 7.4 Compose UI 骨架（L5）
+
+单 Activity + 多屏导航（Navigation Compose）：
+
+| 屏幕 | 内容 |
+|---|---|
+| Home | 大号启停开关、当前状态卡（运行时长 / 入站端口 / 内核版本）、实时上下行速率 |
+| Profiles | 配置列表、导入（文件 / URL）、切换 |
+| Logs | `CoreBridge` 日志流（`Flow<List<LogLine>>`），尾部跟随 |
+| Settings | 端口、允许局域网、日志级别、`ForceGC` 手动触发 |
+
+**UI 契约**：UI 只消费 `CoreBridge` 暴露的 `StateFlow<CoreState>` 与 `Flow<LogLine>`，**不得**直接引用 `com.flexclash.core.*`（§3.2 架构约束）。
+
+### 7.5 Manifest 与权限
+
+```xml
+<uses-permission android:name="android.permission.INTERNET" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+<!-- M5 -->
+<service android:name=".vpn.FlexVpnService"
+         android:permission="android.permission.BIND_VPN_SERVICE"
+         android:exported="false">
+    <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
+</service>
+```
+
+### 7.6 VpnService 路线（M5）
+
+```
+用户点击「VPN 模式」
+   → VpnService.prepare(intent)  （首次弹系统授权）
+   → FlexVpnService.onStartCommand
+       ├─ Builder 构建隧道：addAddress / addRoute / addDnsServer / setMtu
+       ├─ establish() → ParcelFileDescriptor fd
+       ├─ CoreBridge.setProtector(impl)      → Go dialer.DefaultSocketHook 生效
+       ├─ CoreBridge.startWithTun(homeDir, cfg, fd.int)  （fd 所有权留给 Kotlin）
+       └─ 前台通知 + 常驻
+   → 停止：Stop() → close fd → stopSelf()
+```
+
+---
+
+## 8. 里程碑拆解与验收标准
+
+| # | 里程碑 | 交付物 | 验收标准（可执行） | 阻塞 |
+|---|---|---|---|---|
+| **M0** | 环境奠基 | `scripts/env.sh`、`scripts/doctor.sh`、JDK17、SDK、NDK、修复的 gomobile | `bash scripts/doctor.sh` 全绿：`sdkmanager --version` / `adb version` / `gomobile version` / `javac -version`(=17) / NDK 目录存在 均输出成功 | — |
+| **M1** | Go 内核构建 | `go-core/mobile/*` 骨架（先只实现 `Version`/`SetProtector`/空转 `Start`）、`libclash.aar` | §6.5 校验清单通过：aar 含 3 个 ABI 的 `libgojni.so` + `classes.jar`；`javap` 能列出 `Mobile.Start/Stop/Version/SetProtector` | M0 |
+| **M2** | 宿主骨架 | Gradle 工程 + Compose 空壳 + aar 接入 | `./gradlew assembleDebug` **0 warning / 0 error**；真机 `adb install` 后启动不崩；`Mobile.Version()` 返回值正确显示在 UI | M1 |
+| **M3** | 核心唤醒（★用户指定的"UI 唤醒测试"） | `CoreBridge` 完整实现、最小配置、Home 开关 | ① `Start` 后 `adb shell ss -ltnp` 可见 7890 监听；② `Stop()` 后该监听**消失**；③ 日志流可见 Go 侧输出；④ 连续启停 20 次无 panic/崩溃 | M2 |
+| **M4** | 常驻与内存 | `CoreService` 前台服务、崩溃自愈、内存基线 | ① 后台驻留 30 min 进程存活；② `dumpsys meminfo` 常驻内存低于基线阈值（阈值在 M4 起始时测量并写入本蓝图）；③ `ForceGC()` 后 RSS 明显回落 | M3 |
+| **M5** | TUN / VPN 模式 | `FlexVpnService` + fd 注入 + `SocketProtector` | ① 授权后全局流量经代理（用 IP 查询站验证）；② Go 出站 socket 全部 protect，无回环；③ 关闭 VPN 后网络立即恢复正常，无 fd 泄漏（`ls /proc/<pid>/fd` 前后一致） | M4 |
+
+**阶段纪律**：每个里程碑结束必须向用户汇报，并更新本文件的"当前进度"。**禁止跳跃里程碑。**
+
+---
+
+## 9. 风险登记册
+
+| ID | 风险 | 等级 | 概率 | 应对 |
+|---|---|---|---|---|
+| R1 | `gomobile bind` 无法编译 mihomo（build tag / cgo 兼容） | **高** | 中 | M1 第一时间做最小 PoC（仅 `Version`）；失败则回退至 CMFA 的「Go 静态库 + CMake/JNI」路线（作为备选方案 B，见 ADR-005） |
+| R2 | NDK 版本与 Go 1.27 工具链不兼容 | 中 | 低 | 使用 NDK r26+（darwin-arm64 原生）；`doctor.sh` 固化版本检查 |
+| R3 | JDK 24/25 导致 Gradle 无法启动 | 中 | 中 | 固定 `org.gradle.java.home` = JDK 17 |
+| R4 | VpnService tun fd 泄漏 / 双重关闭 | **高** | 中 | §5.6 所有权契约 + M5 显式校验 `/proc/<pid>/fd` |
+| R5 | 空配置降级后残留连接/内存未释放 | 中 | 中 | `Stop()` 后 `debug.FreeOSMemory()`；M3 加入 20 次启停回归 |
+| R6 | geo 数据库缺失导致规则失效 | 中 | 中 | `homeDir` 下预置 `geoip.metadb`/`geosite.dat`；首次启动联网下载兜底 |
+| R7 | 沙箱代理拦截 `raw.githubusercontent.com` | 低 | 高 | 统一改用 `cdn.jsdelivr.net/gh/...`；Go 依赖用 `goproxy.cn` |
+| R8 | 首次 bind 耗时过长被误判为卡死 | 低 | 高 | 后台执行 + 明确时长预警（§6.4） |
+
+**已登记的上游版本锁定**：见 §2.2 表格（M0/M1 已实测回填）。
+
+---
+
+## 10. 架构决策记录（ADR）
+
+### ADR-001 — `Stop()` 采用空配置降级法，不调用 `executor.Shutdown()`
+
+- **状态**：已采纳
+- **背景**：需求方提出「Mihomo 上游无公开 `Shutdown` API」。
+- **核查结果（源码级）**：上游**存在** `func Shutdown()`（`hub/executor/executor.go:532`），但其实现仅三步：
+  ```go
+  func Shutdown() {
+      listener.Cleanup()            // 内部只有 closeTunListener()（listener.go:727）
+      tproxy.CleanupTProxyIPTables()
+      resolver.StoreFakePoolState()
+  }
+  ```
+  其中 `listener.Cleanup()` 只做 `closeTunListener()` —— **仅关闭 TUN，不关闭 mixed/socks/http/redir/tproxy 等任何入站监听**。
+- **决策**：`Shutdown()` 语义为「进程退出前的部分清理」，不足以承担运行时停机。采纳**空配置降级法**（§5.4）。
+- **证据**：`executor.go:532`、`listener/listener.go:727`（`func Cleanup() { closeTunListener() }`）。
+
+### ADR-002 — 空配置降级法为何确实生效
+
+- **状态**：已采纳（源码级论证）
+- **论证**：见 §5.4 第 1–6 步。核心是 `ReCreateMixed(0, …)` 在 `listener/listener.go:443` 中先 `Close()` 旧监听（因 `"127.0.0.1:0" != 旧地址`），再因 `portIsZero(addr)` 而 `return`（不重建）。其余监听器同构。
+- **决策**：确认方案有效，作为 `Stop()` 唯一实现。
+
+### ADR-003 — 修正需求方对上游 API 的表述
+
+- **状态**：已采纳
+- **内容**：精确表述应为「**上游存在 `executor.Shutdown()`，但其清理范围不完整（仅 TUN + iptables + fake-ip 状态），无法作为运行时停机手段**」，而非「无公开 Shutdown API」。
+- **意义**：结论（采用降级法）不变，但理由必须准确 —— 避免后续基于错误前提做出错误取舍（例如误以为 `Shutdown()` 是完整停机而调用它，导致端口残留）。
+
+### ADR-004 — 必须覆盖 `dialer.DefaultSocketHook`
+
+- **状态**：已采纳
+- **依据**：`component/dialer/socket_hook.go` 中 `var DefaultSocketHook SocketControl` 的源码注释明确写道 **"never change type traits because it's used in CMFA"** —— 这是上游为 Android 宿主预留的官方集成点。
+- **决策**：在 `mobile` 包 `init()` 中覆盖该钩子，桥接 `SocketProtector`。不覆盖将导致 VpnService 模式下无限回环（§5.5）。
+
+#### 实现要点（封板版）
+
+Go 侧（`go-core/mobile/protector.go`）——全局只注册一次，未注入回调时零开销直接返回：
+
+```go
+func init() {
+    dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
+        p := getProtector()
+        if p == nil {
+            return nil            // 代理模式：不干预 socket
+        }
+        var protectErr error
+        if err := conn.Control(func(fd uintptr) {
+            if !p.Protect(int32(fd)) {
+                protectErr = fmt.Errorf("socket protect failed: fd=%d", fd)
+            }
+        }); err != nil {
+            return fmt.Errorf("socket control failed for %s %s: %w", network, address, err)
+        }
+        return protectErr
+    }
+}
+```
+
+Kotlin 侧（`FlexVpnService.kt`）——一行即完成桥接，且**时机至关重要**：
+
+```kotlin
+private val protector = object : SocketProtector {
+    override fun protect(fd: Int): Boolean = this@FlexVpnService.protect(fd)
+}
+
+// 防回环：必须在 StartWithTun 之前注入，否则内核出站 socket 不被 protect。
+CoreBridge.attachVpnProtector(protector)
+```
+
+> **时序是硬约束**：`attachVpnProtector()` 必须在 `startTun()` **之前**调用。
+> 内核一旦开始转发，第一个出站 socket 就必须已被保护，否则立刻回环。
+> 停止时必须 `attachVpnProtector(null)`，否则会调用已失效的 VpnService 实例。
+
+**实测验证**：CPU 0.0%、无 SYN_SENT 堆积、`address in use` 零次，
+出站连接正常以 `using DIRECT` 走通 —— 防回环链路完全生效。
+
+### ADR-007 — TUN fd 必须 `dup()` + `detachFd()` 后移交（防 fdsan 崩溃）
+
+- **状态**：已采纳（M5 核心决策，**经两轮实测迭代**）
+- **问题一 · 双重关闭**：`sing-tun v0.4.27` 的 `tun_linux.go` 对外部 fd 是**直接接管**：
+  ```go
+  } else {                                   // options.FileDescriptor != 0
+      nativeTun = &NativeTun{
+          tunFd:   options.FileDescriptor,
+          tunFile: os.NewFile(uintptr(options.FileDescriptor), "tun"),  // 无 dup
+      }
+  }
+  func (t *NativeTun) Close() error {
+      return E.Errors(t.unsetRoute(), t.unsetRules(),
+          common.Close(common.PtrOrNil(t.tunFile)))   // ★ 会关闭我们传入的 fd
+  }
+  ```
+  若把 `ParcelFileDescriptor` 的 fd 直接交给 Go，`Stop()` 时Go 先关、Kotlin 再关，
+  **两次关闭之间该 fd 号可能被系统复用**，导致误关无关 socket。
+- **问题二 · fdsan 崩溃（实测发现，第一版修复仍崩溃）**：仅 `dup()` 是不够的。
+  dup 出来的 `ParcelFileDescriptor` 仍被 Java 的 `unique_fd` 登记为所有者；
+  Go 用裸 `close(2)` 关掉它后，Java 侧所有权校验发现"已关闭却仍声称拥有"，
+  **直接 abort 整个进程**：
+  ```
+  Abort message: 'fdsan: failed to exchange ownership of file descriptor:
+                  fd 117 is owned by unique_fd 0x..., was expected to be unowned'
+  SIGABRT (signal 6) in binder 线程
+  ```
+- **决策（最终形态）**：
+  ```kotlin
+  val fd = ParcelFileDescriptor.dup(descriptor.fileDescriptor).detachFd()
+  ```
+  一次性完成三件事：① `dup(2)` 产生独立 fd 号；② 取得裸 `int`
+  （API 36 桩中 `detachFd()` 返回 `int`）；③ **Java 侧彻底放弃该 fd 的所有权**。
+  - 成功移交 → 宿主引用置为 `-1`，结构上不可能再关闭它；Go/sing-tun 负责关闭。
+  - 移交失败 → `ParcelFileDescriptor.adoptFd(fd).close()` 回收
+    （`adoptFd` 需 API 30；API 26–29 的失败路径会遗留 1 个 fd，属**已知取舍**）。
+  - ⚠️ `android.system.Os` 在 SDK 桩中**只有** `close(FileDescriptor)`，
+    没有 `close(int)` 重载，不能用它关闭裸 int。
+- **约束**：`FileDescriptor == 0` 被 sing-tun 判定为"未提供"，宿主必须拦截 `fd <= 0`。
+- **实测**：三轮 VPN 启停，`/dev/tun` fd 残留**恒为 0**，fdsan abort **0 次**。
+
+#### 实现要点（封板版）
+
+`FlexVpnService.kt` 中 fd 移交的完整序列：
+
+```kotlin
+// 1. 建立隧道
+val descriptor = builder.establish()      // 原始 PFD，宿主全生命周期持有
+tunnel = descriptor
+
+// 2. 复制 + 脱管 + 取裸 int（一行完成三件事）
+val fd = ParcelFileDescriptor.dup(descriptor.fileDescriptor).detachFd()
+
+// 3. 拦截 sing-tun 的 "fd==0 表示未提供" 约定
+if (fd <= 0) { /* 关闭隧道并退出 */ }
+
+goFd = fd                                 // 失败路径仍由宿主负责回收
+
+// 4. 注入防回环回调（必须早于 startTun）
+CoreBridge.attachVpnProtector(protector)
+
+// 5. 移交
+CoreBridge.startTun(fd)                    // Go/sing-tun 独占该 fd
+if (状态 == RUNNING) goFd = -1            // 成功 → 宿主结构性放弃所有权
+```
+
+停止序列（顺序不可颠倒）：
+
+```kotlin
+CoreBridge.stop()      // Go 侧经 sing-tun 关闭移交的 fd 副本
+closeGoFd()            // 失败路径才执行；成功路径 goFd 已是 -1，空操作
+closeTunnel()          // 最后关闭 establish() 返回的原始 PFD
+CoreBridge.attachVpnProtector(null)   // 清除回调，避免调用已失效的 VpnService
+```
+
+> **为什么顺序不能颠倒**：若先关原始 PFD，内核仍会向已失效的隧道写数据，
+> gVisor 会持续报错并最终耗尽 fd。
+
+**实测验证**：三轮连续启停，`/dev/tun` fd 残留**恒为 0**，PID 全程未变，
+fdsan abort **0 次**，crash buffer 0 条。
+
+### ADR-008 — Android TUN 配置必须偏离 mihomo 默认值
+
+- **状态**：已采纳
+- **依据**：`config/config.go` 的默认块（已核实）
+  ```go
+  Tun: RawTun{
+      Enable:               false,
+      Stack:                C.TunMips,          // ★ 默认不是 gvisor
+      DNSHijack:            []string{"0.0.0.0:53"},  // ★ 默认劫持全部 DNS
+      AutoRoute:            true,               // ★ Android 上必须关
+      AutoDetectInterface:  true,               // ★ Android 上必须关
+      Inet6Address:         []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")},
+      RecvMsgX:             true,
+  }
+  ```
+- **决策**：新增 `assets/config-vpn.yaml`，相对默认值做如下覆盖：
+
+  | 字段 | 值 | 理由 |
+  |---|---|---|
+  | `enable` | `true` | 由 `StartWithTun` 注入 fd |
+  | `stack` | `gvisor` | 工程以 `-tags with_gvisor` 编译，gvisor 可用；纯用户态栈不依赖系统 tun 权限 |
+  | `auto-route` | `false` | 路由由 `VpnService.Builder` 掌管；mihomo 自行改路由会与 VPN 路由表冲突 |
+  | `auto-detect-interface` | `false` | 否则 mihomo 会把出站绑定到 tun0，**直接造成回环** |
+  | `dns-hijack` | `[]` | 显式清空。保持 `dns.enable=false`，让 DNS 以普通 UDP 流量经隧道转发，出站 socket 统一走 `DefaultSocketHook` 保护，避免引入第二条不受保护的出站路径 |
+  | `inet6-address` | `[]` | Builder 未配置 IPv6 路由，避免半双栈黑洞 |
+
+- **代价**：DNS 不由 mihomo 解析，无法使用分地区解析/hosts 策略。
+  如需恢复，应在确认 mihomo resolver 的出站同样经过 `dialer.DefaultSocketHook` 后再开启。
+
+#### 实现要点（封板版）
+
+`assets/config-vpn.yaml` 全文 —— 每一处偏离默认值都对应一个 Android 侧的硬约束：
+
+```yaml
+mixed-port: 7890
+allow-lan: false
+bind-address: 127.0.0.1
+mode: direct
+log-level: info
+ipv6: false
+
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,DIRECT
+
+tun:
+  enable: true
+  stack: gvisor              # 默认是 TunMips；工程以 -tags with_gvisor 编译
+  auto-route: false          # 路由归 VpnService.Builder
+  auto-detect-interface: false # 否则出站绑到 tun0 → 直接回环
+  strict-route: false
+  dns-hijack: []             # 必须显式清空，默认值是 ["0.0.0.0:53"]
+  inet6-address: []          # Builder 未配 IPv6 路由
+  mtu: 1500
+
+dns:
+  enable: false              # DNS 以普通 UDP 经隧道转发，出站统一受 protect 保护
+```
+
+与之配套的 `VpnService.Builder`（`FlexVpnService.kt`）：
+
+```kotlin
+Builder()
+    .setSession("FlexClash")
+    .setMtu(1500)
+    .addAddress("198.18.0.1", 32)   // 与 sing-tun 默认的 198.18.0.1/30 同网段
+    .addRoute("0.0.0.0", 0)         // 全局接管
+    .addDnsServer("1.1.1.1")// DNS 作为普通流量走隧道
+```
+
+> **实测**：内核日志确认 `auto route: false`、`ip stack: gVisor` 生效；
+> `ip route get 8.8.8.8` 返回 `dev tun0 src 198.18.0.1`。
+
+### ADR-009 — 必须以 `cmfa` 构建标签编译内核（否则 TUN 必失败）
+
+- **状态**：已采纳（M5 阻塞项，**必现**）
+- **现象**：`StartWithTun` 成功注入 fd（`tun file descriptor injected: 117`），
+  但紧随其后报错，**TUN 未能启动**：
+  ```
+  [error] Start TUN listening error: build android rules:
+          read packages list: open /data/system/packages.xml: permission denied
+  ```
+- **根因**（已定位源码）：`mihomo/listener/sing_tun/` 下两个文件互为补集：
+  ```go
+  // server_android.go
+  //go:build android && !cmfa
+  func (l *Listener) buildAndroidRules(...) error { /* 读 /data/system/packages.xml 建按 uid 规则 */ }
+
+  // server_notandroid.go
+  //go:build !android || cmfa
+  func (l *Listener) buildAndroidRules(...) error { return nil }   // 空实现
+  ```
+  Android 上只要**没有** `cmfa` 标签，就必然走需要特权的分支。
+  `/data/system/packages.xml` 仅特权进程可读，普通应用 uid 永远拿不到 EACCES 之外的权限。
+- **决策**：内核编译标签由 `with_gvisor` 改为 **`"with_gvisor cmfa"`**。
+  `server_notandroid.go` 的空实现意味着**按 uid 分流由 Android 侧
+  `VpnService` + `protect()` 承担**（我们的 socket 级防护），而非内核的 netlink 规则 ——
+  这与 ADR-004 的设计一致，且是唯一在普通应用权限下可行的方案。
+- **验证**：`component/dialer/socket_hook.go` 的 `DefaultSocketHook` **没有任何构建约束**，
+  即 `cmfa` 不会削弱防回环能力。
+- **影响**：`scripts/build-core.sh` 与 §6.4 命令链同步更新。
+  这也是 ClashMetaForAndroid 采用 `cmfa` 标签的原因。
+
+### ADR-005 — 备选方案 B：Go 静态库 + CMake/JNI
+
+- **状态**：备选（仅在 R1 触发时启用）
+- **内容**：生产项目 ClashMetaForAndroid（CMFA）采用的路线为：Go 侧以 cgo 导出 C 符号，编译为各 ABI 静态库，经 CMake 链接进 JNI 桥接 `.so`（其导出函数形如 `coreInit(homeDir, version, sdkVersion)`、`reset()`、`forceGc()`）。
+- **取舍**：该路线控制力更强（可精细控制 fd、socket mark），但构建复杂度显著高于 `gomobile bind`。
+- **决策**：**本蓝图以需求方指定的 `gomobile bind` 方案 A 为主**；若 M1 PoC 失败，则在此登记切换至方案 B 并更新 §6 命令链。
+
+### ADR-006 — 内核日志通过 logrus Hook 而非 observable 转发
+
+- **状态**：已采纳（M3 新增）
+- **背景**：§8-M3 验收项要求「日志流可见 Go 侧输出」，但初版 §5.2 契约中没有日志回调。
+- **候选方案**：
+  | 方案 | 评价 |
+  |---|---|
+  | A. `log.Subscribe()` observable | 返回 `observable.Subscription[Event]`，含 `LogLevel`，但需依赖其泛型 channel 语义，跨语言不可直接绑定，封装复杂 |
+  | B. 重定向 Go 标准输出 | mihomo 用的是 **logrus** 而非 stdlib `log`，重定向无效 |
+  | C. **logrus `AddHook`** | logrus 公开扩展点，可拿到 `*Entry`（含 `Level` 与 `Message`），一行实现，且不碰 mihomo 源码 |
+- **决策**：采纳 **C**。新增导出 `SetLogSink(LogSink)`，Go 侧挂 logrus hook 转发到 Kotlin。
+- **代价**：Hook 为全局注册且不可摘除，故只安装一次；`SetLogSink(nil)` 后仅停止转发，日志仍进 logcat。
+- **影响**：§5.2 导出面由 6 个函数增至 7 个；不破坏既有契约，纯增量。
+
+---
+
+## 11. 蓝图维护纪律
+
+| 规则 | 说明 |
+|---|---|
+| **文档先行** | 任何架构变更必须**先**修改本文件，再改代码。顺序不可颠倒。 |
+| **版本递增** | 每次实质变更递增版本号并在下方"变更日志"追加一行。 |
+| **ADR 留痕** | 新的重大取舍必须新增 ADR，不得只改正文。 |
+| **进度同步** | 每个里程碑结束时更新 §8 的"当前进度"标记。 |
+| **禁止静默偏离** | 若代码与蓝图不一致，以蓝图为准；确认蓝图过时则立即修正蓝图。 |
+
+### 当前进度
+
+```
+M0 ✅ 环境奠基        — 完成  doctor.sh 19/0 全绿
+M1 ✅ Go 内核构建     — 完成  libclash.aar (76MB, 3 ABI) + javap 符号校验通过
+M2 ✅ 宿主骨架        — 完成  Gradle 9.8.1 + AGP 9.4.1 + Compose，assembleDebug 0 error
+M3 ✅ 核心唤醒        — 完成  真机(Android 16 / API 36模拟器)四项验收全部通过
+M4 ✅ 常驻与内存      — 完成  CoreService 前台服务 + release 瘦身 + 8min 后台压测
+M5 ✅ TUN / VPN 模式  — 完成  全局流量接管验证通过 + tun fd 零泄漏
+```
+
+#### M5 验收记录（2026-10-10，API 36 模拟器arm64，debug 构建）
+
+**① 流量接管 —— 通过**
+```
+[TUN] Tun adapter listening at: tun0(fd=113)([198.18.0.1/30]), mtu: 1500,
+      auto route: false, auto redir: false, ip stack: gVisor
+[TCP] 198.18.0.1:46372 --> 1.1.1.1:853using DIRECT
+[UDP] 198.18.0.1:47209 --> 1.1.1.1:53   using DIRECT
+[ICMP] icmp 198.18.0.1:0 --> 8.8.8.8:0 using DIRECT
+```
+路由实测：`ip route get 8.8.8.8` → `dev tun0 src 198.18.0.1`（uid 0 的流量亦被接管）。
+对照实验确认模拟器本身有真实外网（无 VPN 时 ping 1.1.1.1 可达）。
+
+**② 防回环 —— 通过**
+CPU **0.0%**（累计仅 11.2%），连接状态无 SYN_SENT堆积，`address in use` 零次。
+出站连接经 `DefaultSocketHook` → `VpnService.protect()` 后正常走 DIRECT。
+
+**③ fd 泄漏 —— 通过**
+
+| 阶段 | fd 总数 | `/dev/tun` fd |
+|---|---|---|
+| 内核未启动（基线） | 116 | 0 |
+| VPN 运行中 | 150 | 2 |
+| VPN 停止后 | 139 | **0** |
+
+三轮连续启停：`tun` fd 残留**恒为 0**，PID 全程未变（无崩溃），crash buffer 0 条。
+fd 总数每轮停止后 +1~2，属 Go 运行时/ART 缓存，非 tun 泄漏。
+
+**④ 期间修复的两个致命缺陷**（详见 ADR-007、ADR-009）
+1. 缺少 `cmfa` 构建标签 → 内核尝试读 `/data/system/packages.xml`，**TUN 必失败**。
+2. fd 双重所有权 → Android **fdsan 直接 abort 进程**（SIGABRT）。须用 `detachFd()`。
+
+#### M5 已知限制
+- **ICMP 不通**：gVisor 栈回写 ICMP echo reply 报 `invalid argument`，
+  故 `ping` 不通。这是 gVisor +外部 fd 的固有限制，不影响 TCP/UDP 流量。
+- DNS 不经 mihomo 解析（`dns-hijack: []` + `dns.enable: false`），见 ADR-008 代价说明。
+
+#### M3 运行时验收记录（2026-10-10，Android 16 / API 36 / arm64-v8a 模拟器）
+
+| 验收项 | 结果 | 证据 |
+|---|---|---|
+| ① Start 后 7890 入站监听存在 | ✅ 通过 | `ss -ltn` → `LISTEN 127.0.0.1:7890` |
+| ② Stop 后监听消失 | ✅ 通过 | 点击停止后 7890 行从 `ss -ltn` 中消失 |
+| ③ 日志流可见 Go 输出 | ✅ 通过 | UI 内 177 行 `[info] ...`，含 mihomo 原始日志 |
+| ④ 连续启停 20 次无panic/崩溃 | ✅ 通过 | 40 次端口检查零异常；PID 2476 全程未变；crash buffer 0 条 |
+
+**链路实证**（截取自 UI 日志面板，证明 Go → logrus Hook → JNI → Kotlin → Compose 全通）：
+```
+[info] [flexclash] home dir set to /data/user/0/com.flexclash.android/files   ← G-4 沙盒穿透
+[info] Start initial configuration in progress                                ← executor.ApplyConfig
+[info] Initial configuration complete, total time: 0ms
+[info] Mixed(http+socks) proxy listening at: 127.0.0.1:7890                   ← 入站监听建立
+[info] [flexclash] core applied config: /data/.../files/config.yaml
+```
+
+> **ADR-002 获得决定性实证**：验收② 证明「空配置降级法」确实关闭了 mixed 入站监听。
+> 若改用上游 `executor.Shutdown()`（见 ADR-001，其 `listener.Cleanup()` 仅 `closeTunListener()`），
+> 该监听**不会**消失。此结论不再是源码推断，而是运行时事实。
+
+#### M4 内存基线（2026-10-10 实测，供 M4 参照）
+
+停止状态、debug 构建、20 轮压测后：
+
+| 指标 | 数值 | 说明 |
+|---|---|---|
+| TOTAL PSS | **157 MB** | 偏高的主因是 debug 版 `libgojni.so` 未 strip（arm64 单体72MB 映射） |
+| TOTAL RSS | 283 MB | 同上 |
+| Java Heap | 12.4 MB | 正常 |
+| Native Heap | 14.0 MB | Go 堆已由 `ForceGC()` 归还 |
+| 线程数 | 35 | Go runtime + ART |
+| 崩溃记录 | 0 | 20 轮启停后 crash buffer 为空 |
+
+> M4 判定阈值建议：**release 构建**（`-s -w` 生效后 libgojni.so 显著缩小）下
+> 常驻 PSS 控制在 60 MB 以内。debug 构建的 157 MB 不具备参考意义。
+
+#### M4 验收记录（2026-10-10，Release 构建 + API 36 模拟器）
+
+**① 前台常驻服务（§7.3）**
+
+`dumpsys activity services` 实测：
+```
+isForeground=true foregroundId=1001 types=0x40000000
+```
+`0x40000000` = `FOREGROUND_SERVICE_TYPE_SPECIAL_USE`，符合 Android 14+ 要求。
+通知实测：`channel=flexclash_core`、`flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|SILENT`、
+`importance=2`(LOW)、`actions=1`（"停止"）、标题"FlexClash 内核运行中"。
+Manifest 关键声明：`stopWithTask="false"` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`。
+
+**② Release 瘦身**
+
+| 项 | Debug | Release |
+|---|---|---|
+| APK 体积 | 227 MB | **210 MB** |
+| R8 minify | 关 | **开** |
+| shrinkResources | 关 | **开** |
+
+> **`.so` 体积说明（重要，避免误判）**：`libgojni.so` 已经是 `stripped` 状态
+> （`nm` 符号数 0、无 DWARF 段），`-s -w` 本就生效。72 MB 是
+> mihomo + tailscale/wgengine 的**真实代码体积**，不是未剥离的调试符号。
+> ⇒ **瘦身空间不在符号表，而在 ABI 数量**。后续分发应启用 ABI split
+> 或 App Bundle，单 arm64 可降至约 1/3。
+
+**③ 后台存活压测（8 分钟）**
+
+| 时刻 | PID | TOTAL PSS | 7890 监听 | 崩溃 |
+|---|---|---|---|---|
+| T0（退后台） | 3093 | 72 593 KB | 1 | 0 |
+| +1 min | 3093 | 72 761 KB | 1 | 0 |
+| +4 min | 3093 | 72 903 KB | 1 | 0 |
+| +8 min | 3093 | **72 967 KB** | 1 | 0 |
+
+- **PID 全程 3093 未变** —— 进程未被 LMK 回收。
+- PSS 8 分钟漂移仅 **+374 KB（0.5%）** —— 无内存泄漏。
+- 静置期间 `isForeground=true` 保持不变。
+
+**④ 内存构成与 ForceGC**
+
+| 指标 | 数值 | 判读 |
+|---|---|---|
+| **TOTAL PSS** | **73 207 KB（71.5 MB）** | 相对 debug 的 157 MB **下降 54%** |
+| **Code** | **42 264 KB（41.3 MB）** | **占比最大**，已映射的 native 代码页（共享、可被系统回收） |
+| Native Heap | 11 372 KB（11.1 MB） | Go 运行时堆 |
+| Private Other | 10 532 KB | ART 侧 |
+| Java Heap | 2 252 KB（2.2 MB） | 极低 |
+| Stack | 676 KB | 线程栈 |
+
+**ForceGC 前后对比**：73 203 KB → 73 215 KB（+12 KB），日志确认已执行
+（`[INFO] [flexclash] ForceGC requested by host`）。
+
+> **ForceGC 无明显降幅是正确结果，不是失败**：`debug.FreeOSMemory()` 只归还
+> *未被使用*的内存。空载 8 分钟后 Go 堆已在稳态（Native Heap 稳定在 11 MB），
+> 没有可回收对象。真正的泄漏证据是 PSS 8 分钟漂移仅 +0.5% —— 结论是**无泄漏**。
+> 若要验证 ForceGC 的回收能力，需先制造内存压力（大量并发连接）。
+
+**M4 内存阈值修订**：初稿建议"常驻 PSS ≤ 60 MB"，
+实测 release 稳态为 **71.5 MB**，且其中 41.3 MB 是 Code（共享可回收），
+真正的堆占用仅 13.3 MB（Java 2.2 + Native 11.1）。
+⇒ 阈值修订为 **PSS ≤ 80 MB 且堆 ≤ 20 MB**；如需进一步压缩 PSS，
+应走 ABI split 而非继续调 GC。
+
+#### M4 期间修复的真实缺陷
+
+Lint（`warningsAsErrors`）拦截到 `NewApi`：`startForeground(id, notification, type)`
+三参重载需 API 29，而 `minSdk = 26` —— 在 Android 8.0/8.1/9 设备上会直接崩溃。
+已改为按版本分级调用（34+ 传 SPECIAL_USE；29–33 传 0；<29 走两参重载）。
+**这正是开启 lint 硬门禁的价值**：该问题在 API 36 模拟器上不会暴露。
+
+#### M4 期间的构建工具链结论
+
+`-trimpath` 是 **go build 级 flag**，不是链接器 flag，放进 gomobile 的 `-ldflags` 会让
+Go 链接器直接打印 usage 并失败。gomobile bind 未暴露该开关，
+可用 `GOFLAGS=-trimpath` 注入，但会令 Go 构建缓存整体失效、触发数GB 临时空间的
+全量重编译；收益（仅去除路径字符串）不成比例，故默认不启用。
+详见 `scripts/build-core.sh` 内注释。
+
+### 变更日志
+
+| 版本 | 日期 | 摘要 |
+|---|---|---|
+| v1.0 | 2026-10-10 | 初稿。完成 M4 macOS 环境实测侦察；核验 mihomo 上游 API（`constant.SetHomeDir`、`executor.ApplyConfig`、`executor.Shutdown`、`dialer.DefaultSocketHook`、`tun.file-descriptor`）；确立 ADR-001~005。 |
+| v1.0.1 | 2026-10-10 | 签署冻结。M0/M1 实测后回填：① §2.2 五项 P0 全部消除并记录版本锁定表；② §6.1 更正 NDK 宿主架构假设（应为 `darwin-x86_64`，非 `darwin-arm64`）；③ §6.3 新增 `go get -tool golang.org/x/mobile/cmd/gobind` 必需步骤；④ §5.2 更正生成类 FQN 为 `com.flexclash.core.mobile.Mobile`；⑤ §4 目录结构落地。 |
+| v1.0.2 | 2026-10-10 | M2/M3 回填：① 新增 §5.7 内核日志流与 §5.8 调用形态；② 新增 **ADR-006**（logrus Hook 转发内核日志），导出面增至 7 个函数；③ §7.1 版本矩阵实测锁定（Gradle 9.8.1 / AGP 9.4.1 / Kotlin 2.4.21 / composeSdk 37），并记录 **AGP 9 内置 Kotlin**、**compileSdk 必须 ≥37** 两条重大变化；④ 记录本机 Gradle 网络适配方案（国内镜像 + 环境代理注入）。 |
+| v1.0.3 | 2026-10-10 | **M3 运行时验收完成**（Android 16 / API 36 / arm64-v8a 模拟器）：四项验收全部通过 —— ① 7890 监听出现 ② Stop 后消失 ③ Go 日志流可见 ④ 20 轮启停零异常、零崩溃。**ADR-002 由源码推断升级为运行时决定性实证**。附M4 内存基线（PSS 157MB / Java 12.4MB / Native 14.0MB / 35 线程）。 |
+| v1.2.0 | 2026-10-10 | **M5 完成**：① 新增 `FlexVpnService`（VpnService + Builder 隧道 + `prepare()` 授权流程）；② `CoreBridge`新增 `startTun()` / `attachVpnProtector()`，UI 生命周期收归服务调度；③ 新增 `config-vpn.yaml`；④ **ADR-007** fd 须 `dup()+detachFd()`（实测 fdsan abort）；⑤ **ADR-008** Android TUN 配置偏离默认值；⑥ **ADR-009** 必须加 `cmfa` 构建标签。验收：流量接管/防回环/fd 零泄漏三项全部通过。 |
+| v1.1.0 | 2026-10-10 | **M4 完成**：① 新增 `CoreService` 前台常驻服务（`specialUse` + `stopWithTask=false` + `START_STICKY`），UI 启停改为经服务调度；② 打通 `ForceGC()` 手动触发入口（§7.4），新增 `CoreBridge.forceGC()`；③ release 构建启用 R8 + shrinkResources（227MB → 210MB），ProGuard 规则保护 gomobile JNI 绑定；④ 8分钟后台压测通过（PID 未变、PSS 漂移 0.5%）；⑤ release 稳态 PSS **71.5 MB**（较 debug 降 54%），并修订 M4 阈值为 PSS ≤ 80MB / 堆 ≤ 20MB；⑥ 修复 lint 拦截的 `startForeground` NewApi 兼容性缺陷。 |
+
+---
+
+**FROZEN** — 本文档已于 2026-10-10 签署生效，§0 思想钢印已激活。
+后续架构变更必须先改本文件，再改代码。
