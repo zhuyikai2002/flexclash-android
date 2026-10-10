@@ -18,6 +18,8 @@
 
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">10.0.2.2</domain>
+        <!-- 环回：仅用于连接本机 external-controller 的 ws:// 控制流，不涉及任何外部链路 -->
+        <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>
     </domain-config>
 </network-security-config>

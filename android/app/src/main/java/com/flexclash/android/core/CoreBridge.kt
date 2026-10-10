@@ -14,7 +14,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -71,8 +73,15 @@ object CoreBridge {
     /** TUN 是否真正激活。与 `_state.vpn` 等价但独立，避免被 protector 注入提前改写。 */
     private var tunActive = false
 
-    /** 速率来源（TrafficStats 按 UID 统计，无需权限）。 */
-    private val trafficCounter = TrafficCounter()
+    /** 速率来源：external-controller 的 /traffic WebSocket（ADR-012/ADR-014）。 */
+    private val trafficSocket = TrafficWebSocketClient(
+        onSnapshot = { snapshot -> _traffic.value = snapshot },
+        onClosed = { /* 连接断开由状态流统一驱动重连 */ },
+    )
+
+    /** 应用是否处于前台。退到后台即断开 WebSocket，避免空转耗电。 */
+    @Volatile
+    private var appForeground = true
 
     private val _traffic = MutableStateFlow<TrafficSnapshot?>(null)
 
@@ -108,59 +117,47 @@ object CoreBridge {
 
         _state.value = _state.value.copy(version = Mobile.version())
 
-        startTrafficMonitor()
+        // ★ 必须早于任何 Start / Reload：内核据此强绑 127.0.0.1:9090 并设置鉴权 secret。
+        trafficSocket.registerSecret()
+        observeTrafficLifecycle()
     }
 
     /**
-     * 单次采样。
+     * 按「内核是否运行 + 应用是否在前台」两条线驱动 WebSocket 生命周期。
      *
-     * TUN 模式走 tun 网卡计数（实测 mihomo v1.19.32 的 statistic.DefaultManager
-     * 在该路径下恒为 0，见 [TunInterfaceCounter] 的说明）；
-     * 代理模式走内核计数器。两者的差值与时间基准都在宿主侧计算。
+     * 两条线都是必要的：
+     *  - 内核停止 → 控制面不存在，连接必然失败；
+     *  - 应用退到后台 → 用户看不见数字，持续接收纯属浪费电量与协程。
      */
-    private fun sampleTraffic() {
-        val (down, up) = trafficCounter.delta() ?: return
-        _traffic.value = TrafficSnapshot(up, down)
-    }
-
-    /**
-     * 速率采样器：内核处于 RUNNING 时每秒轮询一次累计流量，算出这一秒的增量。
-     *
-     * 三个关键处理：
-     *  1. 只在 RUNNING 时采样 —— 停止时内核计数不再增长，采样无意义；
-     *  2. 每次启动内核后**重置基准**，否则首帧会算出「进程启动至今」的巨大假速率；
-     *  3. Go 侧无状态（ADR-011），差值与时间基准都在这里。
-     */
-    private fun startTrafficMonitor() {
-        if (trafficJob?.isActive == true) return
-        trafficJob = trafficScope.launch {
-            while (isActive) {
-                if (_state.value.status == CoreStatus.RUNNING) {
-                    runCatching { sampleTraffic() }
-                        .onFailure { error ->
-                            appendLog("WARN", "[flexclash] traffic sample failed: ${error.message}")
-                        }
-                } else if (_traffic.value != null) {
-                    _traffic.value = null
-                }
-                delay(SAMPLE_INTERVAL_MS)
-            }
+    private fun observeTrafficLifecycle() {
+        trafficScope.launch {
+            _state.map { it.status == CoreStatus.RUNNING }
+                .distinctUntilChanged()
+                .collect { running -> if (running && appForeground) openStream() else closeStream() }
         }
     }
 
-    /** 启动内核（代理模式，由 CoreService 调用）。 */
-    suspend fun start(): Unit = startInternal(CONFIG_PROXY, 0)
+    private fun openStream() {
+        if (trafficSocket.isConnected) return
+        trafficSocket.connect()
+    }
 
-    /**
-     * 启动内核并挂载 VpnService 建立的隧道（VPN 模式）。
-     *
-     * @param goTunFd **必须**是通过 `Os.dup()` 复制出的专用 fd（蓝图 ADR-007）。
-     *   sing-tun 会主动关闭该 fd，因此成功移交后宿主绝不可再关闭它；
-     *   宿主只负责关闭 `establish()` 返回的原始 `ParcelFileDescriptor`。
-     */
-    suspend fun startTun(goTunFd: Int): Unit = startInternal(CONFIG_VPN, goTunFd)
+    private fun closeStream() {
+        trafficSocket.disconnect()
+        _traffic.value = null
+    }
 
-    /**
+    /** 由 FlexClashApp 的进程生命周期回调。 */
+    fun setAppForeground(foreground: Boolean) {
+        appForeground = foreground
+        if (foreground && _state.value.status == CoreStatus.RUNNING) {
+            openStream()
+        } else if (!foreground) {
+            closeStream()
+        }
+    }
+
+        /**
      * 注入 / 清除 socket 保护回调（蓝图 ADR-004）。
      * 必须在启动内核**之前**调用，否则内核出站 socket 不会被 protect，
      * 在 VPN 模式下将直接造成流量回环。
@@ -172,6 +169,17 @@ object CoreBridge {
         Mobile.setProtector(protector)
     }
 
+    /** 启动内核（代理模式，由 CoreService 调用）。 */
+    suspend fun start(): Unit = startInternal(CONFIG_PROXY, 0)
+
+    /**
+     * 启动内核并挂载由 VpnService 建立的隧道（VPN 模式）。
+     *
+     * @param goTunFd **必须**是通过 `dup()+detachFd()` 交出的专用 fd（ADR-007）。
+     *   sing-tun 会主动关闭该 fd，成功移交后宿主绝不可再关闭。
+     */
+    suspend fun startTun(goTunFd: Int): Unit = startInternal(CONFIG_VPN, goTunFd)
+
     private suspend fun startInternal(configName: String, tunFd: Int): Unit {
         opMutex.withLock {
             val wantVpn = tunFd > 0
@@ -181,8 +189,8 @@ object CoreBridge {
             if (current.status == CoreStatus.RUNNING && tunActive == wantVpn) return@withLock
 
             // ★ 模式不同（如代理模式运行中又请求 VPN）必须先停后起。
-            // 否则 startWithTun 会被上面的幂等判断静默吞掉，表现为
-            // 「VPN 已授权、tun0 也建立了，但内核仍是 mixed 代理模式，流量不进隧道」。
+            // 否则 startWithTun 会被幂等判断静默吞掉，表现为
+            //「VPN 已授权、tun0 也建立了，但内核仍是 mixed 代理模式，流量不进隧道」。
             if (current.status == CoreStatus.RUNNING) {
                 _state.value = current.copy(status = CoreStatus.STOPPING, detail = "正在切换运行模式…")
                 runCatching { Mobile.stop(); Mobile.forceGC() }
@@ -201,27 +209,27 @@ object CoreBridge {
             )
 
             try {
-                // G-4：Go 无法自行获知 Android 沙盒路径，必须由宿主显式传递。
+                // G-4：沙盒穿透基准只能由宿主显式传入。
                 val homeDir = context.filesDir.absolutePath
                 val configPath = ensureConfig(context, homeDir, configName)
 
-                if (tunFd > 0) {
+                if (wantVpn) {
                     Mobile.startWithTun(homeDir, configPath, tunFd)
                 } else {
                     Mobile.start(homeDir, configPath)
                 }
 
+                tunActive = wantVpn
                 _state.value = CoreState(
                     status = CoreStatus.RUNNING,
                     version = Mobile.version(),
-                    detail = if (tunFd > 0) {
+                    detail = if (wantVpn) {
                         "运行中 · TUN 模式，全局流量已接管"
                     } else {
                         "运行中 · mixed 监听 127.0.0.1:$MIXED_PORT"
                     },
                     vpn = wantVpn,
                 )
-                tunActive = wantVpn
             } catch (error: Exception) {
                 fail(error.message ?: error.javaClass.simpleName)
             }
@@ -239,7 +247,7 @@ object CoreBridge {
             )
 
             tunActive = false
-            trafficCounter.reset()
+            closeStream()
             try {
                 // Stop() 会关闭 TUN：Go 侧经 sing-tun 关闭我们移交的 fd 副本，
                 // 此处不得触碰该 fd（ADR-007）。
@@ -306,19 +314,13 @@ object CoreBridge {
             return try {
                 Mobile.reload(configPath)
                 // 重载后计数基线失效，下一帧必须重新取基准，否则会算出假速率。
-                resetTrafficBaseline()
-                appendLog("INFO", "[flexclash] config reloaded: ${File(configPath).name}")
+                        appendLog("INFO", "[flexclash] config reloaded: ${File(configPath).name}")
                 null
             } catch (error: Exception) {
                 appendLog("ERROR", "[flexclash] reload failed: ${error.message}")
                 error.message ?: "重载失败"
             }
         }
-    }
-
-    /** 速率采样基准重置：下次采样直接取当前累计值作为新基准。 */
-    private fun resetTrafficBaseline() {
-        trafficCounter.reset()
     }
 
     /** 写入一条宿主侧日志（不经 Go 内核），用于记录生命周期与授权等宿主事件。 */

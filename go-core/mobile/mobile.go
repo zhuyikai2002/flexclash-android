@@ -8,8 +8,8 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/log"
-	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 var (
@@ -82,6 +82,9 @@ func start(homeDir string, configPath string, tunFd int) error {
 
 	// force = true：强制按配置重建全部入站监听器。
 	executor.ApplyConfig(cfg, true)
+
+	// ★ 配置应用之后再覆写并拉起控制面（订阅是不可信输入）。
+	forceController(cfg)
 	log.Infoln("[flexclash] core applied config: %s", configPath)
 	return nil
 }
@@ -175,38 +178,72 @@ func Reload(configPath string) (err error) {
 
 	// force = true：重建入站监听，确保 mixed-port 等变更生效。
 	executor.ApplyConfig(cfg, true)
+
+	// ★ 与 start 同款：热切换的订阅同样不可信，控制面必须重新覆写并保持存活。
+	forceController(cfg)
 	log.Infoln("[flexclash] config hot-reloaded: %s", configPath)
 	return nil
 }
 
-// QueryTraffic 返回内核自进程启动以来的累计上下行字节数。
+// controllerSecret 由宿主注入的高强度随机串（UUID），用于 external-controller 鉴权。
+// 必须在 Start / StartWithTun 之前设置，否则控制面会以空 secret 无鉴权启动。
+var controllerSecret = ""
+
+// controllerAddr 强绑环回地址。
 //
-// ⚠️ 为什么拆成两个函数而不是 QueryTraffic() (up, down int64)：
-// gomobile bind **不支持多个返回值**（蓝图 §5.2「禁用类型」：多返回值、map、chan、
-// func 返回值均会导致 bind 编译失败）。因此只能拆为两个单值导出。
-// 两次原子读取相隔微秒级，对按秒采样的速率而言误差可忽略；
-// 且 Go 侧仍然**无状态** —— 不保存上次值，差值由宿主 Kotlin 计算。
+// ★为何不让配置说了算：订阅是**不可信输入**。若允许 YAML 指定
+// external-controller，恶意订阅可写入 `external-controller: 0.0.0.0:9090`
+// 且 `secret: ""`，从而在设备上开出一个无鉴权的完整控制 API
+// （可改配置、装外部控制器、切全局模式）。故此处强制覆盖。
+const controllerAddr = "127.0.0.1:9090"
+
+// SetControllerSecret 注入 external-controller 的鉴权密钥。
 //
-// 数据源：tunnel/statistic.DefaultManager.Total()（原子读取，无锁竞争）。
-func QueryTrafficUp() (up int64) {
-	defer func() {
-		if err := recover(); err != nil {
-			log.Errorln("[flexclash] QueryTrafficUp panic: %v", err)
-			up = 0
-		}
-	}()
-	up, _ = statistic.DefaultManager.Total()
-	return up
+// 宿主应在进程初始化时生成一次高强度随机 UUID（java.util.UUID.randomUUID()）并调用本函数。
+// 空字符串会被拒绝 —— 不接受「无鉴权的控制面」。
+func SetControllerSecret(secret string) (err error) {
+	defer recoverToError("SetControllerSecret", &err)
+	if secret == "" {
+		return fmt.Errorf("controller secret must not be empty")
+	}
+	controllerSecret = secret
+	log.Infoln("[flexclash] external-controller secret registered (%d chars)", len(secret))
+	return nil
 }
 
-// QueryTrafficDown 见 QueryTrafficUp 的说明（gomobile 不支持多返回值）。
-func QueryTrafficDown() (down int64) {
-	defer func() {
-		if err := recover(); err != nil {
-			log.Errorln("[flexclash] QueryTrafficDown panic: %v", err)
-			down = 0
-		}
-	}()
-	_, down = statistic.DefaultManager.Total()
-	return down
+// forceController 覆写控制面配置并显式拉起控制面。
+//
+// 必须在 ApplyConfig 之后调用。
+//
+// 关键点：mihomo 的 external-controller **不是** 由 ApplyConfig 启动的 ——
+// ApplyConfig 的注释明确写着 "dispatch configure to all parts without ExternalController"，
+// 它只在配置阶段读取 Controller，监听端口由上层启动流程（hub.Start）创建。
+// 我们走的是 executor 直调路径，不经过 hub.Start，因此必须自己调用
+// route.ReCreateServer 才会有监听。
+//
+// 安全：订阅是不可信输入，若允许 YAML 指定 external-controller，恶意订阅可写
+// `external-controller: 0.0.0.0:9090` + `secret: ""`，从而在设备上开出一个
+// 无鉴权的完整控制 API（改配置、装外部控制器、切全局模式）。
+// 故地址恒为环回，secret 恒为宿主注入的随机 UUID。
+func forceController(cfg *config.Config) {
+	if cfg.Controller == nil {
+		cfg.Controller = &config.Controller{}
+	}
+	cfg.Controller.ExternalController = controllerAddr
+	cfg.Controller.Secret = controllerSecret
+	// TLS / Unix / Pipe 变体一并清空，杜绝订阅借其它通道开控制面。
+	cfg.Controller.ExternalControllerTLS = ""
+	cfg.Controller.ExternalControllerUnix = ""
+	cfg.Controller.ExternalControllerPipe = ""
+
+	// 显式拉起控制面（环回 + 随机 secret）。
+	route.ReCreateServer(&route.Config{
+		Addr:     controllerAddr,
+		TLSAddr:  "",
+		UnixAddr: "",
+		PipeAddr: "",
+		Secret:   controllerSecret,
+	})
+	log.Infoln("[flexclash] external-controller started at %s (secret %d chars)",
+		controllerAddr, len(controllerSecret))
 }
