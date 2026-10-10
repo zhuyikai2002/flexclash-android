@@ -10,17 +10,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flexclash.android.core.CoreBridge
 import com.flexclash.android.core.CoreService
 import com.flexclash.android.core.CoreStatus
+import com.flexclash.android.ui.AppRoot
 import com.flexclash.android.ui.FlexClashTheme
-import com.flexclash.android.ui.HomeScreen
+import com.flexclash.android.ui.screens.ProfileItem
 import com.flexclash.android.vpn.FlexVpnService
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -50,21 +57,52 @@ class MainActivity : ComponentActivity() {
             FlexClashTheme {
                 val state by CoreBridge.state.collectAsStateWithLifecycle()
                 val logs by CoreBridge.logs.collectAsStateWithLifecycle()
+                val uptime by rememberUptime(state.status == CoreStatus.RUNNING)
 
-                HomeScreen(
+                // V1.1 骨架：配置档列表为空，待订阅导入链路（ADR-010）落地后接数据源。
+                val profiles: List<ProfileItem> = remember { emptyList() }
+
+                AppRoot(
                     state = state,
                     logs = logs,
-                    busy = state.status == CoreStatus.STARTING ||
-                        state.status == CoreStatus.STOPPING,
-                    // 生命周期调度统一委托给 CoreService，UI 不直接操作内核。
-                    onToggle = ::dispatchToggle,
+                    profiles = profiles,
+                    traffic = null,
+                    uptime = uptime,
+                    onToggleCore = ::dispatchToggle,
                     onToggleVpn = ::dispatchVpn,
                     onClearLogs = CoreBridge::clearLogs,
                     onForceGC = CoreBridge::forceGC,
-                    modifier = Modifier.fillMaxSize(),
+                    onAddProfile = ::onAddProfile,
                 )
             }
         }
+    }
+
+    /**
+     * 运行时长计时器。仅在运行中每秒递增，停止时归零 —— 避免无意义的重组。
+     */
+    @Composable
+    private fun rememberUptime(running: Boolean): State<String> {
+        var elapsed by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(running) {
+            if (!running) {
+                elapsed = 0L
+                return@LaunchedEffect
+            }
+            val startedAt = System.currentTimeMillis()
+            while (true) {
+                elapsed = (System.currentTimeMillis() - startedAt) / 1000
+                delay(1000)
+            }
+        }
+        return remember(elapsed) { mutableStateOf(formatDuration(elapsed)) }
+    }
+
+    private fun formatDuration(totalSeconds: Long): String {
+        val h = totalSeconds / 3600
+        val m = (totalSeconds % 3600) / 60
+        val s = totalSeconds % 60
+        return "%02d:%02d:%02d".format(h, m, s)
     }
 
     private fun dispatchToggle() {
@@ -90,6 +128,12 @@ class MainActivity : ComponentActivity() {
         } else {
             vpnAuthorization.launch(consent)
         }
+    }
+
+    /** V1.1 占位：订阅导入入口待内核 Reload 导出（ADR-010）就绪后实现。 */
+    private fun onAddProfile() {
+        CoreBridge.appendHostLog("INFO", "订阅导入将在 V1.2 开放（依赖内核 Reload 导出）")
+        Toast.makeText(this, R.string.profile_wip, Toast.LENGTH_SHORT).show()
     }
 
     private fun requestNotificationPermissionIfNeeded() {

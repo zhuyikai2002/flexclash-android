@@ -1,0 +1,37 @@
+package com.flexclash.android.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.graphics.vector.ImageVector
+
+/**
+ * 应用导航目的地（蓝图 §7.4）。
+ *
+ * Logs 不是一级Tab —— 它是 Home 的二级页面（从状态卡右上角进入），
+ * 避免占用底部主导航。
+ */
+sealed class Destination(val route: String) {
+    data object Home : Destination("home")
+    data object Profiles : Destination("profiles")
+    data object Settings : Destination("settings")
+    data object Logs : Destination("logs")
+}
+
+/** 底部导航栏配置。 */
+data class BottomNavItem(
+    val destination: Destination,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+)
+
+val bottomNavItems: List<BottomNavItem> = listOf(
+    BottomNavItem(Destination.Home, "首页", Icons.Filled.Home, Icons.Outlined.Home),
+    BottomNavItem(Destination.Profiles, "节点", Icons.Filled.Person, Icons.Outlined.Person),
+    BottomNavItem(Destination.Settings, "设置", Icons.Filled.Settings, Icons.Outlined.Settings),
+)

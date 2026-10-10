@@ -13,11 +13,11 @@
 
 > **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
 > **状态**：🟢 **V1.0 STABLE（封板）**
-> **版本**：v1.2.0 — 第一阶段核心架构封板，M0–M5 全线贯通
+> **版本**：v1.3.0 — V1.1 UI 架构重绘完成（MD3 导航骨架 + 首页/节点/设置三 Tab）
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
-> **下一阶段**：V1.1（真实代理节点端到端联通验证、订阅管理、release 分发）
+> **下一阶段**：V1.2（按ADR-010/ADR-011 接入订阅热切换与实时速率）
 
 ---
 
@@ -1102,6 +1102,57 @@ Builder()
 - **影响**：`scripts/build-core.sh` 与 §6.4 命令链同步更新。
   这也是 ClashMetaForAndroid 采用 `cmfa` 标签的原因。
 
+### ADR-010 — 订阅导入：网络抓取放宿主，解析与切换放内核
+
+- **状态**：已采纳（V1.2 实施）
+- **问题**：如何把真实的 YAML 订阅安全地喂给 mihomo 的 `ApplyConfig`。
+- **职责切分决策**：
+
+  | 环节 | 归属 | 理由 |
+  |---|---|---|
+  | HTTP(S) 抓取订阅 | **宿主 Kotlin** | 需要 TLS、UA 伪装、重定向、缓存策略；放在宿主可用系统 `HttpURLConnection` + `NetworkSecurityConfig`，**不把网络客户端塞进 Go 导出面** |
+  | 落盘 | 宿主 Kotlin | 写入 `filesDir/profiles/<uuid>.yaml`，internal storage 私有目录 |
+  | 解析 + 生效 | **Go 内核** | `config.Parse` 是唯一能保证「配置合法」的地方 |
+
+- **Go 侧新增导出（第 8 个函数）**：
+  ```go
+  // Reload 热切换配置。语义：config.Parse(configPath) → executor.ApplyConfig(cfg, true)。
+  // 约束（与 Start/Stop 同款）：defer recover() 转 error；共享同一把 sync.Mutex 禁止并发；
+  // 解析失败必须**不触碰**当前运行配置（ApplyConfig 内部对未解析成功的 cfg 不做变更）。
+  func Reload(configPath string) error
+  ```
+  §5.3 的「panic 边界」与 §5.4 的「并发契约」对它同样成立 —— 这是复用既有纪律，
+  而非新增例外。
+
+- **为什么不能沿用 `StartWithTun` 重启内核**：
+  重启会重建入站监听与 TUN，用户可感知的中断约 200–500ms，且 VPN 隧道 fd 需重新移交。
+  `Reload` 只换策略与节点，隧道与入站不受影响。
+
+- **安全约束（不可省略）**：
+  1. 订阅 URL 的 query 参数通常含鉴权 token，**禁止写入日志**（`appendHostLog` 需脱敏）。
+  2. 配置文件落在 `filesDir`（internal storage），不开 `WORLD_READABLE`。
+  3. 导入流程为「下载 → 写临时文件 → `Reload` 校验 → 成功后原子 rename」，
+     任一步失败都保留原配置，**不做半成品切换**。
+
+- **UI 落点**：`ProfilesScreen` 的 FAB → 订阅输入对话框 → 下载成功后进入
+  `ProfileItem` 列表；点击列表项即触发 `Reload` 切换，
+  「使用中」标记由 `CoreBridge` 暴露的当前配置 id 决定。
+
+### ADR-011 — 实时速率经新增 `TrafficSince()` 导出，UI 侧抽象为接口
+
+- **状态**：已采纳（V1.2 实施）
+- **背景**：mihomo 的流量计数官方只经 external-controller 的 `/traffic` WebSocket 暴露，
+  而本项目**刻意未启用 external-controller**（少一个监听端口 = 少一个攻击面），
+  因此 UI 的「实时速率」在 V1.1 只能显示占位符 `--`。
+- **决策**：新增第 9 个导出
+  ```go
+  // 返回自上次调用以来的上/下行字节数；宿主按秒轮询即可算出速率
+  func TrafficSince() (up int64, down int64)
+  ```
+- **UI 契约**：速率抽象为 `ui/model/Traffic.kt` 中的 `TrafficProvider` 接口，
+  数据源为 null 时组件显示 `--`。**UI 不因数据源接入而改动一行** ——
+  这正是把速率做成接口而非硬编码的原因。
+
 ### ADR-005 — 备选方案 B：Go 静态库 + CMake/JNI
 
 - **状态**：备选（仅在 R1 触发时启用）
@@ -1309,6 +1360,7 @@ Go 链接器直接打印 usage 并失败。gomobile bind 未暴露该开关，
 | v1.0.1 | 2026-10-10 | 签署冻结。M0/M1 实测后回填：① §2.2 五项 P0 全部消除并记录版本锁定表；② §6.1 更正 NDK 宿主架构假设（应为 `darwin-x86_64`，非 `darwin-arm64`）；③ §6.3 新增 `go get -tool golang.org/x/mobile/cmd/gobind` 必需步骤；④ §5.2 更正生成类 FQN 为 `com.flexclash.core.mobile.Mobile`；⑤ §4 目录结构落地。 |
 | v1.0.2 | 2026-10-10 | M2/M3 回填：① 新增 §5.7 内核日志流与 §5.8 调用形态；② 新增 **ADR-006**（logrus Hook 转发内核日志），导出面增至 7 个函数；③ §7.1 版本矩阵实测锁定（Gradle 9.8.1 / AGP 9.4.1 / Kotlin 2.4.21 / composeSdk 37），并记录 **AGP 9 内置 Kotlin**、**compileSdk 必须 ≥37** 两条重大变化；④ 记录本机 Gradle 网络适配方案（国内镜像 + 环境代理注入）。 |
 | v1.0.3 | 2026-10-10 | **M3 运行时验收完成**（Android 16 / API 36 / arm64-v8a 模拟器）：四项验收全部通过 —— ① 7890 监听出现 ② Stop 后消失 ③ Go 日志流可见 ④ 20 轮启停零异常、零崩溃。**ADR-002 由源码推断升级为运行时决定性实证**。附M4 内存基线（PSS 157MB / Java 12.4MB / Native 14.0MB / 35 线程）。 |
+| v1.3.0 | 2026-10-10 | **V1.1 UI 重绘**：① 引入 `androidx.navigation.compose` 2.10.2，底部三 Tab（首页/节点/设置），日志降为二级页；② 首页重绘：MD3 状态卡 + 单一 `PowerButton`（配色/图标随状态平滑过渡）+ VPN 次级按钮 + 运行时长 + 速率卡占位；③ 新增 `ProfilesScreen`（列表骨架 + FAB）与 `SettingsScreen`；④ 速率抽象为 `TrafficProvider` 接口，数据源就位后 UI 零改动；⑤ 新增 **ADR-010**（订阅热切换：抓取在宿主、解析在内核、禁止 URL token 入日志）与 **ADR-011**（`TrafficSince()` 导出）；⑥ UI 目录从单文件拆分为 `ui/{components,screens,model}` 分层。 |
 | v1.2.0 | 2026-10-10 | **M5 完成**：① 新增 `FlexVpnService`（VpnService + Builder 隧道 + `prepare()` 授权流程）；② `CoreBridge`新增 `startTun()` / `attachVpnProtector()`，UI 生命周期收归服务调度；③ 新增 `config-vpn.yaml`；④ **ADR-007** fd 须 `dup()+detachFd()`（实测 fdsan abort）；⑤ **ADR-008** Android TUN 配置偏离默认值；⑥ **ADR-009** 必须加 `cmfa` 构建标签。验收：流量接管/防回环/fd 零泄漏三项全部通过。 |
 | v1.1.0 | 2026-10-10 | **M4 完成**：① 新增 `CoreService` 前台常驻服务（`specialUse` + `stopWithTask=false` + `START_STICKY`），UI 启停改为经服务调度；② 打通 `ForceGC()` 手动触发入口（§7.4），新增 `CoreBridge.forceGC()`；③ release 构建启用 R8 + shrinkResources（227MB → 210MB），ProGuard 规则保护 gomobile JNI 绑定；④ 8分钟后台压测通过（PID 未变、PSS 漂移 0.5%）；⑤ release 稳态 PSS **71.5 MB**（较 debug 降 54%），并修订 M4 阈值为 PSS ≤ 80MB / 堆 ≤ 20MB；⑥ 修复 lint 拦截的 `startForeground` NewApi 兼容性缺陷。 |
 
