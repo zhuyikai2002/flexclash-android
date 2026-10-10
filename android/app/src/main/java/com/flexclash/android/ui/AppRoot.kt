@@ -46,7 +46,9 @@ fun AppRoot(
     onToggleVpn: () -> Unit,
     onClearLogs: () -> Unit,
     onForceGC: () -> Unit,
-    onAddProfile: () -> Unit,
+    importBusy: Boolean,
+    onImportProfile: (name: String, url: String) -> Unit,
+    onSelectProfile: (ProfileItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val navController = rememberNavController()
@@ -118,7 +120,12 @@ fun AppRoot(
             }
 
             composable(Destination.Profiles.route) {
-                ProfilesScreen(profiles = profiles, onAddClick = onAddProfile)
+                ProfilesScreen(
+                    profiles = profiles,
+                    busy = importBusy,
+                    onImport = onImportProfile,
+                    onSelect = onSelectProfile,
+                )
             }
 
             composable(Destination.Settings.route) {

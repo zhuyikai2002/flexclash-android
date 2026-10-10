@@ -1,0 +1,175 @@
+package com.flexclash.android.core
+
+import android.content.Context
+import android.util.Log
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+
+/**
+ * 配置档（订阅 / 本地配置）的导入器 —— 蓝图 ADR-010。
+ *
+ * ## 职责切分
+ * 网络抓取放在宿主（Kotlin）而非 Go：TLS、UA 伪装、重定向、缓存策略都属宿主关注点，
+ * 而**配置是否合法**只有 `config.Parse` 说了算，故校验与生效交给内核。
+ *
+ * ## 事务性流程（任一步失败都不留半成品）
+ * ```
+ *  1. 下载 → profiles/<uuid>.yaml.tmp      （临时后缀，kernel 永远不会看到半个文件）
+ *  2. Reload(tmp)  校验并生效              （Go 侧先 ParseWithPath，失败则内核原样不动）
+ *  3. 原子 rename → profiles/<uuid>.yaml   （tmp 与 final 同目录，rename 是原子操作）
+ *  4. Reload(final) 指向最终路径           （内容等价、幂等；避免后续按旧路径回读失败）
+ * ```
+ * 第 4 步不是多余：第 2 步生效的是 tmp 路径，若只 rename 而不重载，
+ * 内核后续若按该路径回读就会踩空。
+ *
+ * ## 安全
+ * - 订阅 URL 的 query 常含鉴权 token，**任何日志都必须脱敏**（见 [redact]）。
+ * - 配置落在 `filesDir`（internal storage），不开 WORLD_READABLE。
+ */
+object ProfileImporter {
+
+    private const val TAG = "ProfileImporter"
+    private const val DIR = "profiles"
+    private const val MAX_BYTES = 8 * 1024 * 1024
+
+    /** 导入结果。 */
+    sealed interface Outcome {
+        data class Success(val profile: ProfileRecord) : Outcome
+        data class Failure(val reason: String) : Outcome
+    }
+
+    /** 落盘的配置档元信息。 */
+    data class ProfileRecord(
+        val id: String,
+        val name: String,
+        val originUrl: String,
+        val fileName: String,
+        val updatedAtMillis: Long,
+    )
+
+    private fun profilesDir(context: Context): File =
+        File(context.filesDir, DIR).apply { if (!exists()) mkdirs() }
+
+    /**
+     * 脱敏：只保留 scheme 与 host，丢弃 path/query/fragment。
+     * 订阅链接的 token 几乎都在 query 里，绝不能进日志。
+     */
+    fun redact(rawUrl: String): String = runCatching {
+        val u = URL(rawUrl)
+        "${u.protocol}://${u.host}"
+    }.getOrElse { "<invalid-url>" }
+
+    /**
+     * 执行一次订阅导入。可挂起，需在后台线程调用（[import] 内部已用 IO 调度器）。
+     */
+    suspend fun import(
+        context: Context,
+        url: String,
+        name: String,
+    ): Outcome {
+        val safeUrl = redact(url)
+        val id = UUID.randomUUID().toString()
+        val dir = profilesDir(context)
+        val tmp = File(dir, "$id.yaml.tmp")
+        val target = File(dir, "$id.yaml")
+
+        Log.i(TAG, "downloading subscription from $safeUrl")
+
+        // ── 1. 下载到临时文件 ──────────────────────────────────────────
+        val downloaded = runCatching { download(url, tmp) }.getOrElse { error ->
+            tmp.delete()
+            Log.w(TAG, "download failed from $safeUrl: ${error.message}")
+            return Outcome.Failure("下载失败：${error.message ?: "网络错误"}")
+        }
+
+        if (downloaded <= 0) {
+            tmp.delete()
+            return Outcome.Failure("订阅内容为空")
+        }
+
+        // ── 2. 内核校验并生效（失败则内核保持原配置）──────────────────
+        val reloadError = CoreBridge.reload(tmp.absolutePath)
+        if (reloadError != null) {
+            tmp.delete()
+            Log.w(TAG, "validation reload rejected $safeUrl: $reloadError")
+            return Outcome.Failure("配置校验失败：$reloadError")
+        }
+
+        // ── 3. 原子重命名（与目标同目录，rename 为原子操作）──────────
+        val renamed = runCatching { tmp.renameTo(target) }.getOrDefault(false)
+        if (!renamed) {
+            // 极少数文件系统不支持 rename，退化为拷贝；此时删除 tmp 保证无残留。
+            val copied = runCatching { tmp.copyTo(target, overwrite = true) }.isSuccess
+            tmp.delete()
+            if (!copied) {
+                return Outcome.Failure("配置落盘失败")
+            }
+        }
+
+        // ── 4. 让内核指向最终路径（内容等价、幂等）────────────────────
+        CoreBridge.reload(target.absolutePath)
+
+        val record = ProfileRecord(
+            id = id,
+            name = name.ifBlank { safeUrl },
+            originUrl = url,
+            fileName = target.name,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        Log.i(TAG, "subscription imported: ${record.name} ($downloaded bytes)")
+        return Outcome.Success(record)
+    }
+
+    /** 把已下载的文件切换为当前生效配置（用于点击列表项切换）。 */
+    suspend fun activate(context: Context, record: ProfileRecord): Outcome {
+        val file = File(profilesDir(context), record.fileName)
+        if (!file.exists()) {
+            return Outcome.Failure("配置文件已丢失，请重新导入")
+        }
+        val error = CoreBridge.reload(file.absolutePath)
+        return if (error == null) {
+            Outcome.Success(record)
+        } else {
+            Outcome.Failure("切换失败：$error")
+        }
+    }
+
+    private fun download(url: String, dest: File): Long {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            instanceFollowRedirects = true
+            requestMethod = "GET"
+            // 订阅服务普遍校验 UA，缺失时直接返回 403
+            setRequestProperty("User-Agent", CLASH_UA)
+            setRequestProperty("Accept", "*/*")
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                error("HTTP $code")
+            }
+            var total = 0L
+            connection.inputStream.use { input ->
+                dest.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_BYTES) error("订阅超过 ${MAX_BYTES / 1024 / 1024}MB 上限")
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+            return total
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private const val CLASH_UA =
+        "clash.meta/v1.19.32 android"
+}

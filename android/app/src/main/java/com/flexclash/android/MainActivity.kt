@@ -20,14 +20,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.flexclash.android.core.CoreBridge
 import com.flexclash.android.core.CoreService
 import com.flexclash.android.core.CoreStatus
+import com.flexclash.android.core.ProfileImporter
+import com.flexclash.android.core.ProfileStore
+import com.flexclash.android.ui.model.TrafficSnapshot
 import com.flexclash.android.ui.AppRoot
 import com.flexclash.android.ui.FlexClashTheme
 import com.flexclash.android.ui.screens.ProfileItem
+import com.flexclash.android.ui.screens.ProfileSource
 import com.flexclash.android.vpn.FlexVpnService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -57,22 +68,63 @@ class MainActivity : ComponentActivity() {
             FlexClashTheme {
                 val state by CoreBridge.state.collectAsStateWithLifecycle()
                 val logs by CoreBridge.logs.collectAsStateWithLifecycle()
+                val traffic by CoreBridge.traffic.collectAsStateWithLifecycle()
                 val uptime by rememberUptime(state.status == CoreStatus.RUNNING)
 
-                // V1.1 骨架：配置档列表为空，待订阅导入链路（ADR-010）落地后接数据源。
-                val profiles: List<ProfileItem> = remember { emptyList() }
+                val store = remember { ProfileStore(this@MainActivity) }
+                var profiles by remember { mutableStateOf(store.list().toUiItems(store.activeId)) }
+                var importBusy by remember { mutableStateOf(false) }
 
                 AppRoot(
                     state = state,
                     logs = logs,
                     profiles = profiles,
-                    traffic = null,
+                    traffic = traffic,
                     uptime = uptime,
                     onToggleCore = ::dispatchToggle,
                     onToggleVpn = ::dispatchVpn,
                     onClearLogs = CoreBridge::clearLogs,
                     onForceGC = CoreBridge::forceGC,
-                    onAddProfile = ::onAddProfile,
+                    importBusy = importBusy,
+                    onImportProfile = { name, url ->
+                        importBusy = true
+                        lifecycleScope.launch {
+                            val outcome = withContext(Dispatchers.IO) {
+                                ProfileImporter.import(this@MainActivity, url, name)
+                            }
+                            importBusy = false
+                            when (outcome) {
+                                is ProfileImporter.Outcome.Success -> {
+                                    store.upsert(outcome.profile)
+                                    store.activeId = outcome.profile.id
+                                    profiles = store.list().toUiItems(store.activeId)
+                                    CoreBridge.appendHostLog(
+                                        "INFO",
+                                        "订阅「${outcome.profile.name}」已导入并生效",
+                                    )
+                                    toast("订阅导入成功")
+                                }
+
+                                is ProfileImporter.Outcome.Failure -> toast(outcome.reason)
+                            }
+                        }
+                    },
+                    onSelectProfile = { item ->
+                        lifecycleScope.launch {
+                            val outcome = withContext(Dispatchers.IO) {
+                                store.list()
+                                    .firstOrNull { it.id == item.id }
+                                    ?.let { ProfileImporter.activate(this@MainActivity, it) }
+                            }
+                            if (outcome is ProfileImporter.Outcome.Success) {
+                                store.activeId = item.id
+                                profiles = store.list().toUiItems(store.activeId)
+                                toast("已切换到「${item.name}」")
+                            } else if (outcome is ProfileImporter.Outcome.Failure) {
+                                toast(outcome.reason)
+                            }
+                        }
+                    },
                 )
             }
         }
@@ -130,10 +182,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** V1.1 占位：订阅导入入口待内核 Reload 导出（ADR-010）就绪后实现。 */
-    private fun onAddProfile() {
-        CoreBridge.appendHostLog("INFO", "订阅导入将在 V1.2 开放（依赖内核 Reload 导出）")
-        Toast.makeText(this, R.string.profile_wip, Toast.LENGTH_SHORT).show()
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -145,3 +195,16 @@ class MainActivity : ComponentActivity() {
         if (!granted) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
+
+/** 配置档记录 → UI 模型，并标记当前生效项。 */
+private fun List<ProfileImporter.ProfileRecord>.toUiItems(activeId: String?): List<ProfileItem> =
+    map { record ->
+        ProfileItem(
+            id = record.id,
+            name = record.name,
+            source = if (record.originUrl.isNotBlank()) ProfileSource.SUBSCRIPTION else ProfileSource.FILE,
+            updatedAt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                .format(Date(record.updatedAtMillis)),
+            active = record.id == activeId,
+        )
+    }

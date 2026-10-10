@@ -1,6 +1,7 @@
 package com.flexclash.android.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,9 +24,15 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -53,15 +61,19 @@ enum class ProfileSource { SUBSCRIPTION, FILE }
 @Composable
 fun ProfilesScreen(
     profiles: List<ProfileItem>,
-    onAddClick: () -> Unit,
+    busy: Boolean,
+    onImport: (name: String, url: String) -> Unit,
+    onSelect: (ProfileItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showDialog by remember { mutableStateOf(false) }
+
     Scaffold(
         modifier = modifier,
         topBar = { TopAppBar(title = { Text("代理节点") }) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = onAddClick,
+                onClick = { showDialog = true },
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text("添加订阅") },
             )
@@ -69,21 +81,84 @@ fun ProfilesScreen(
     ) { padding ->
         if (profiles.isEmpty()) {
             EmptyProfiles(Modifier.padding(padding))
-            return@Scaffold
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(profiles, key = { it.id }) { ProfileCard(it) }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(profiles, key = { it.id }) { item ->
+                    ProfileCard(item = item, onClick = { onSelect(item) })
+                }
+            }
         }
     }
+
+    if (showDialog) {
+        ImportDialog(
+            busy = busy,
+            onDismiss = { if (!busy) showDialog = false },
+            onConfirm = { name, url ->
+                showDialog = false
+                onImport(name, url)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ImportDialog(
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, url: String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    val valid = url.startsWith("http://") || url.startsWith("https://")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加订阅") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("备注名（可选）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("订阅链接") },
+                    placeholder = { Text("https://example.com/subscribe?token=…") },
+                    singleLine = true,
+                    isError = url.isNotEmpty() && !valid,
+                    supportingText = {
+                        Text("链接中的 token 不会写入任何日志")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name.trim(), url.trim()) },
+                enabled = valid && !busy,
+            ) {
+                Text(if (busy) "导入中…" else "导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
+        },
+    )
 }
 
 @Composable
@@ -113,9 +188,10 @@ private fun EmptyProfiles(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ProfileCard(item: ProfileItem) {
+private fun ProfileCard(item: ProfileItem, onClick: () -> Unit) {
     Card(
-        Modifier.fillMaxWidth(),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = if (item.active) {
                 MaterialTheme.colorScheme.secondaryContainer
