@@ -1153,6 +1153,40 @@ Builder()
   数据源为 null 时组件显示 `--`。**UI 不因数据源接入而改动一行** ——
   这正是把速率做成接口而非硬编码的原因。
 
+### ADR-012 — 速率数据源：四条路径实测全部不可用（待决）
+
+- **状态**：⚠️ **未达成**，ADR-011 的 `TrafficSince()` 在本版本返回恒 0，已另立本 ADR 记录事实
+- **前提事实**：流量**确实穿过隧道**（内核日志 `[TCP] 198.18.0.1 --> 10.0.2.2:8899 using DIRECT`，
+  从 adb 侧观测 tun0 计数 5 KB → 1.6 MB）。但**应用进程内**取不到字节数：
+
+| 方案 | 实测结论 |
+|---|---|
+| mihomo `tunnel/statistic.DefaultManager.Total()` | 恒返回 0 —— 本构建（v1.19.32 + `with_gvisor cmfa`）的 TUN 路径未把流量喂入该计数器 |
+| 直接读 `/proc/net/dev` | SELinux 拒绝：`EACCES (Permission denied)` |
+| `TrafficStats.getUidStats(uid)` | SDK 隐藏 API（@hide），应用不可调用 |
+| `NetworkInterface.getBytesReceived()` | Android 的 stub **完全未实现**该方法（`javap` 验证为 0 个） |
+
+- **决策（当前）**：`TrafficCounter` 保留内核计数器为唯一数据源。若 mihomo 后续修复该喂入逻辑，
+  本类无需改动即可恢复显示。
+- **待决方案**：启用 `external-controller` 并订阅 `/traffic` WebSocket。
+  这是唯一可靠路径，但会**新增一个监听端口**，与本项目「少一个攻击面」的安全基线冲突。
+  因此不默认开启 —— 需先决策该端口的绑定范围（仅 `127.0.0.1` + 随机 token + 按需启停）。
+- **UI 现状**：速率卡显示 `0 B/s`，属**诚实反映**而非故障；一旦数据源可用即刻显示真实值。
+
+### ADR-013 — TUN 模式切换必须停后起（状态机缺陷）
+
+- **状态**：已采纳（V1.2 实测发现）
+- **现象**：内核已在**代理模式**运行时点击「启用 VPN」→ `VpnService.prepare` 已授权、
+  `tun0` 也成功建立，但界面详情仍是「mixed 监听 127.0.0.1:7890」，流量完全不进隧道。
+- **根因**：`CoreBridge.startInternal` 原本以 `if (status == RUNNING) return` 做幂等，
+  于是 `startWithTun` 被**静默吞掉**，既没报错也没生效 —— 最难排查的一类缺陷。
+- **双重陷阱**：修幂等判断时不能直接复用 `_state.vpn`，因为 `attachVpnProtector()`
+  会在启动**之前**就把该字段置 true，导致判断再次误判。
+- **决策**：
+  1. 引入独立的 `tunActive` 标志，只由 `startInternal` 成功路径与 `stop()` 改写；
+  2. 幂等条件改为 `status == RUNNING && tunActive == wantVpn`；
+  3. 模式不同时先 `Mobile.stop()`（空配置降级）再按新模式启动。
+
 ### ADR-005 — 备选方案 B：Go 静态库 + CMake/JNI
 
 - **状态**：备选（仅在 R1 触发时启用）
