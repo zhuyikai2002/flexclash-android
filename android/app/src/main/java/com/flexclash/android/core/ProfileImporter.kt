@@ -2,6 +2,11 @@ package com.flexclash.android.core
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,6 +39,27 @@ object ProfileImporter {
     private const val DIR = "profiles"
     private const val MAX_BYTES = 8 * 1024 * 1024
 
+    /**
+     * 导入阶段（ADR-026）。
+     *
+     * 不暴露百分比：订阅服务多为 chunked 传输，`Content-Length` 不可靠，
+     * 伪造进度比不给数字更糟。环形指示器 + 阶段文案更诚实。
+     */
+    sealed interface ImportState {
+        data object Idle : ImportState
+        /** 正在下载（仅 URL 通道）。 */
+        data class Downloading(val host: String) : ImportState
+        /** 正在净化 + 内核校验。 */
+        data object Processing : ImportState
+        data class Done(val name: String) : ImportState
+        data class Failed(val reason: String) : ImportState
+    }
+
+    private val _importState = MutableStateFlow<ImportState>(ImportState.Idle)
+
+    /** 导入进度，供 UI 订阅（ADR-026）。 */
+    val importState: StateFlow<ImportState> = _importState.asStateFlow()
+
     /** 导入结果。 */
     sealed interface Outcome {
         data class Success(val profile: ProfileRecord) : Outcome
@@ -64,6 +90,162 @@ object ProfileImporter {
     /**
      * 执行一次订阅导入。可挂起，需在后台线程调用（[import] 内部已用 IO 调度器）。
      */
+    /**
+     * ★ 唯一落盘出口：净化 → 写文件（ADR-026）。
+     *
+     * **所有**外部配置来源（URL 订阅 / 本地文件 / 手写文本）都必须经此函数，
+     * 否则就会留下一条「未净化」的旁路 —— 而本地文件同样可能含
+     * `/sdcard/` 路径与 `auto-route: true`。
+     *
+     * @return 净化后的字节数（用于 `downloaded` 统计）
+     */
+    private fun sanitizeAndWrite(context: Context, raw: String, dest: File): Long {
+        _importState.value = ImportState.Processing
+        val sanitized = ConfigSanitizer.sanitize(raw, context.filesDir)
+        val bytes = sanitized.text.toByteArray(Charsets.UTF_8)
+        dest.outputStream().use { it.write(bytes) }
+        return bytes.size.toLong()
+    }
+
+    /** 失败并上报状态 —— 失败路径必须走它，否则 Loading 永不消失。 */
+    private fun fail(reason: String): Outcome =
+        Outcome.Failure(reason).also { report(it) }
+
+    /** 完成/失败时统一上报状态，供 UI 收起 Loading 并弹 Toast。 */
+    private fun report(outcome: Outcome) {
+        _importState.value = when (outcome) {
+            is Outcome.Success -> ImportState.Done(outcome.profile.name)
+            is Outcome.Failure -> ImportState.Failed(outcome.reason)
+        }
+    }
+
+    /**
+     * 从本地文件导入（ADR-026）。
+     *
+     * 用 `ContentResolver` 读取 —— SAF 返回的是 `content://` URI，
+     * 不能用 `File(path)`（沙盒限制下也拿不到真实路径）。
+     */
+    suspend fun importLocal(
+        context: Context,
+        uri: android.net.Uri,
+        name: String,
+    ): Outcome = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val dir = profilesDir(context)
+        val tmp = File(dir, "$id.yaml.tmp")
+        val target = File(dir, "$id.yaml")
+
+        _importState.value = ImportState.Downloading(uri.lastPathSegment ?: "本地文件")
+        val raw = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(16 * 1024)
+                val out = java.io.ByteArrayOutputStream(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_BYTES) error("文件超过 ${MAX_BYTES / 1024 / 1024}MB 上限")
+                    out.write(buffer, 0, read)
+                }
+                if (total == 0L) error("文件内容为空")
+                String(out.toByteArray(), Charsets.UTF_8)
+            }
+        }.getOrNull()
+        if (raw == null) {
+            tmp.delete()
+            probe("本地文件读取失败：uri=${uri.scheme}")
+            val outcome = Outcome.Failure("无法读取所选文件")
+            report(outcome)
+            return@withContext outcome
+        }
+
+        // ★ 铁律：本地文件同样必须过净化网关。
+        val bytes = runCatching { sanitizeAndWrite(context, raw, tmp) }.getOrElse { error ->
+            tmp.delete()
+            val outcome = Outcome.Failure("写入失败：${error.message}")
+            report(outcome)
+            return@withContext outcome
+        }
+
+        val outcome = finish(id, name.ifBlank { "本地配置" }, uri.toString(), tmp, target, bytes)
+        report(outcome)
+        outcome
+    }
+
+    /**
+     * 导入手写配置文本（ADR-026）。
+     *
+     * 不做 YAML 语法预校验 —— 与 URL 通道保持同一错误路径：
+     * 语法错误由内核 Reload 拒绝并回传原因，避免两套校验逻辑。
+     */
+    suspend fun importManual(
+        context: Context,
+        name: String,
+        yaml: String,
+    ): Outcome = withContext(Dispatchers.IO) {
+        if (yaml.isBlank()) {
+            val outcome = Outcome.Failure("配置内容为空")
+            report(outcome)
+            return@withContext outcome
+        }
+        val id = UUID.randomUUID().toString()
+        val dir = profilesDir(context)
+        val tmp = File(dir, "$id.yaml.tmp")
+        val target = File(dir, "$id.yaml")
+
+        // ★ 同理，手写文本必须过净化网关（用户可能粘贴含违规项的旧配置）。
+        val bytes = runCatching { sanitizeAndWrite(context, yaml, tmp) }.getOrElse { error ->
+            tmp.delete()
+            val outcome = Outcome.Failure("写入失败：${error.message}")
+            report(outcome)
+            return@withContext outcome
+        }
+
+        val outcome = finish(id, name.ifBlank { "手写配置" }, "manual", tmp, target, bytes)
+        report(outcome)
+        outcome
+    }
+
+    /**
+     * 校验 → 原子重命名 → 指向最终路径（三通道共用的收尾）。
+     *
+     * 抽出来是为了让三条通道的失败语义完全一致：
+     * 校验失败一律**删除临时文件**，绝不留半成品。
+     */
+    private suspend fun finish(
+        id: String,
+        name: String,
+        originUrl: String,
+        tmp: File,
+        target: File,
+        bytes: Long,
+    ): Outcome {
+        val reloadError = CoreBridge.reload(tmp.absolutePath)
+        if (reloadError != null) {
+            tmp.delete()
+            Log.w(TAG, "validation reload rejected: $reloadError")
+            return fail("配置校验失败：$reloadError")
+        }
+        val renamed = runCatching { tmp.renameTo(target) }.getOrDefault(false)
+        if (!renamed) {
+            val copied = runCatching { tmp.copyTo(target, overwrite = true) }.isSuccess
+            tmp.delete()
+            if (!copied) return Outcome.Failure("配置落盘失败")
+        }
+        CoreBridge.reload(target.absolutePath)
+        probe("落盘完成：$bytes bytes（已净化，ADR-024/026）")
+        val record = ProfileRecord(
+            id = id,
+            name = name,
+            originUrl = originUrl,
+            fileName = target.name,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        Log.i(TAG, "profile imported: ${record.name} ($bytes bytes)")
+        return Outcome.Success(record)
+    }
+
     suspend fun import(
         context: Context,
         url: String,
@@ -76,17 +258,18 @@ object ProfileImporter {
         val target = File(dir, "$id.yaml")
 
         Log.i(TAG, "downloading subscription from $safeUrl")
+        _importState.value = ImportState.Downloading(safeUrl)
 
         // ── 1. 下载到临时文件 ──────────────────────────────────────────
         val downloaded = runCatching { download(context, url, tmp) }.getOrElse { error ->
             tmp.delete()
             Log.w(TAG, "download failed from $safeUrl: ${error.message}")
-            return Outcome.Failure("下载失败：${error.message ?: "网络错误"}")
+            return fail("下载失败：${error.message ?: "网络错误"}")
         }
 
         if (downloaded <= 0) {
             tmp.delete()
-            return Outcome.Failure("订阅内容为空")
+            return fail("订阅内容为空")
         }
 
         // ── 2. 内核校验并生效（失败则内核保持原配置）──────────────────
@@ -104,7 +287,7 @@ object ProfileImporter {
             val copied = runCatching { tmp.copyTo(target, overwrite = true) }.isSuccess
             tmp.delete()
             if (!copied) {
-                return Outcome.Failure("配置落盘失败")
+                return fail("配置落盘失败")
             }
         }
 
@@ -120,7 +303,7 @@ object ProfileImporter {
         )
         probe("落盘完成：$downloaded bytes（已净化，ADR-024）")
         Log.i(TAG, "subscription imported: ${record.name} ($downloaded bytes)")
-        return Outcome.Success(record)
+        return Outcome.Success(record).also { report(it) }
     }
 
     /** 把已下载的文件切换为当前生效配置（用于点击列表项切换）。 */
@@ -191,12 +374,8 @@ object ProfileImporter {
             val head = String(raw, 0, minOf(raw.size, 200), Charsets.UTF_8)
             probePayload(head)
 
-            // ── [Probe]/净化：Android 兼容性改写（netlink + Scoped Storage）──
-            val rawText = String(raw, Charsets.UTF_8)
-            val sanitized = ConfigSanitizer.sanitize(rawText, context.filesDir)
-
-            dest.outputStream().use { it.write(sanitized.text.toByteArray(Charsets.UTF_8)) }
-            return sanitized.sanitizedBytes.toLong()
+            // ★ 净化在此统一发生 —— 所有通道必须经此出口（ADR-026）。
+            return sanitizeAndWrite(context, String(raw, Charsets.UTF_8), dest)
         } finally {
             connection.disconnect()
         }

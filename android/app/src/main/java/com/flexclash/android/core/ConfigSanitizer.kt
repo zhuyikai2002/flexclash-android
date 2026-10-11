@@ -119,10 +119,14 @@ object ConfigSanitizer {
         // 工程以 `-tags with_gvisor` 编译（ADR-009）。订阅若写
         // `stack: system` / `stack: mixed`，内核会走需要 netlink 的实现。
         val stackPattern = Regex("""^([ \t]*stack\s*:\s*)["']?([A-Za-z_-]+)["']?(\s*(#.*)?)$""", RegexOption.MULTILINE)
-        if (stackPattern.containsMatchIn(text)) {
-            val before = stackPattern.find(text)!!.groupValues[2]
-            text = stackPattern.replace(text) { m -> "${m.groupValues[1]}gvisor${m.groupValues[3]}" }
-            actions += "tun.stack: $before → gvisor（工程仅编译 with_gvisor，其他实现需 netlink）"
+        stackPattern.find(text)?.let { hit ->
+            val before = hit.groupValues[2]
+            // ★ 已经是 gvisor 就**不要报改写** —— 「gvisor → gvisor」会让人
+            // 误以为配置被动了，也会污染「已改写 N 项」的计数。
+            if (!before.equals("gvisor", ignoreCase = true)) {
+                text = stackPattern.replace(text) { m -> "${m.groupValues[1]}gvisor${m.groupValues[3]}" }
+                actions += "tun.stack: $before → gvisor（工程仅编译 with_gvisor，其他实现需 netlink）"
+            }
         }
 
         // ── ③ Scoped Storage：外部路径重写到沙�� ──────────────────────

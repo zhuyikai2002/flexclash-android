@@ -1266,6 +1266,58 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-026 — 三通道配置导入与净化器绝对网关（V2.1）
+
+- **状态**：已采纳（V2.1）
+- **背景**：V2.0.4 的 `ConfigSanitizer` 已能净化订阅内容，但存在两个产品缺口：
+  ① 导入过程**无任何状态反馈**（下载→净化→校验→落盘可能数秒，用户面对静止界面）；
+  ② 只能从URL 导入 —— 极客用户无法脱离机场订阅，也无法手写配置。
+
+#### ★ 核心决策：`ConfigSanitizer` 是绝对网关，不是订阅专属
+
+V2.0.4 的净化逻辑内嵌在 `ProfileImporter.download()` 里，只对 HTTP 路径生效。
+V2.1 增加本地文件与手写配置两条通道后，若各自复制净化逻辑，必然出现
+「某条通道忘了净化」的漏洞 —— 而机场订阅**本地副本**同样可能含
+`/sdcard/` 路径与 `auto-route: true`。
+
+**因此重构为三个入口、一个出口**：
+
+```
+URL 订阅 ──┐
+本地文件 ──┼──> ConfigSanitizer.sanitize() ──>落盘 ──> Reload 校验
+手写文本 ──┘                （唯一入口）
+```
+
+`ProfileImporter` 新增：
+- `importLocal(context, uri, name)` —— 读 `ContentResolver` 流
+- `importManual(context, name, yaml)` —— 直接吃字符串
+- 两者与 `import()` **共用**同一个 `sanitizeAndWrite()` 私有出口。
+
+⚠️ 这也意味着：**任何绕过 `ProfileImporter` 写入 `profiles/` 的代码都是 bug**。
+
+#### 进度反馈
+
+`ProfileImporter` 暴露 `StateFlow<ImportState>`：
+
+| 状态 | 含义 | UI|
+|---|---|---|
+| `Idle` | 无任务 | 不显示 |
+| `Downloading(url)` | 拉取中（URL 通道） | 玻璃 Loading Dialog + 环形进度 |
+| `Processing` | 净化 + 内核校验中 | 同上，文案切换 |
+| `Done(name)` | 成功 | Dialog 自动消失 + Toast |
+| `Failed(reason)` | 失败 | Dialog 消失 + Toast 显示原因 |
+
+**不用 `Progress`**：mihomo 的下载不暴露 `Content-Length`（多为 chunked），
+伪造百分比比不给数字更糟。环形进度 + 阶段文案是诚实且高级的做法。
+
+#### 手写配置的编辑体验
+
+- `FontFamily.Monospace` + `KeyboardOptions(autoCorrect = false)` —— 用户明确要求；
+  等宽字体让 YAML 缩进层级可辨，自动纠错会破坏 `:` 与缩进。
+- 保存前**不**做 YAML 语法预校验（`ConfigSanitizer` 是文本级净化器，
+  不解析 YAML）；语法错误由内核 `Reload` 拒绝并回传原因 ——
+  与 URL 通道保持一致的错误路径，避免两套校验逻辑。
+
 ### ADR-025 — TUN 状态强制继承与净化器漏网修复（V2.0.4）
 
 - **状态**：已采纳（V2.0.4 热修复）
@@ -1707,6 +1759,7 @@ V2.0.1 ✅ VPN 拆除时序 + fake-ip DNS — 完成  停止失效/断网根因�
 V2.0.2 ✅ 三层诊断探针 — 完成  订阅格式/Provider/配置覆盖可观测
 V2.0.3 ✅ 订阅 YAML 净化器 — 完成  netlink 禁令与Scoped Storage 路径改写（ADR-024）
 V2.0.4 ✅ TUN 状态强制继承 + 净化器补漏 — 完成  fd 移交即启隧道 / 正则去行锚（ADR-025）
+V2.1 ✅ 导入进度 + 本地文件 + 手写配置 — 完成  三通道净化网关（ADR-026）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```

@@ -1,5 +1,8 @@
 package com.flexclash.android.ui
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -55,6 +58,7 @@ import com.flexclash.android.ui.glass.GlassSurface
 import com.flexclash.android.ui.glass.MeshGradientBackground
 import com.flexclash.android.ui.glass.hazeSourceOf
 import com.flexclash.android.core.MemoryUsage
+import com.flexclash.android.core.ProfileImporter
 import com.flexclash.android.ui.screens.ConnectionsScreen
 import com.flexclash.android.ui.screens.HomeScreen
 import com.flexclash.android.ui.screens.LogsScreen
@@ -113,7 +117,10 @@ fun AppRoot(
     onClearLogs: () -> Unit,
     onForceGC: () -> Unit,
     importBusy: Boolean,
+    importState: ProfileImporter.ImportState,
     onImportProfile: (name: String, url: String) -> Unit,
+    onImportLocal: (name: String, uri: android.net.Uri) -> Unit,
+    onImportManual: (name: String, yaml: String) -> Unit,
     onSelectProfile: (ProfileItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -169,7 +176,10 @@ fun AppRoot(
                             hazeState = hazeState,
                             profiles = profiles,
                             busy = importBusy,
+                            importState = importState,
                             onImport = onImportProfile,
+                            onImportLocal = onImportLocal,
+                            onImportManual = onImportManual,
                             onSelect = onSelectProfile,
                         )
                     }
@@ -227,6 +237,81 @@ fun AppRoot(
                 },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+
+        // ── 导入 Loading 浮层（V2.1，ADR-026）──────────────────────
+        // ★ 必须与 FloatingGlassBar **同级**（都在这个 BoxScope 里）。
+        // 之前放在 ProfilesScreen（NavHost 内部）时，遮罩被外部的
+        // FloatingGlassBar 完全盖住 —— zIndex 无法跨父容器生效。
+        ImportLoadingOverlay(
+            hazeState = hazeState,
+            state = importState,
+            modifier = Modifier.matchParentSize(),
+        )
+    }
+}
+
+/**
+ * 导入 Loading 浮层（V2.1，ADR-026）。
+ *
+ * 液态玻璃 Loading 卡片 + 全屏压暗遮罩。
+ * 遮罩不可省：深色玻璃 tint 仅半透明黑 0.16，压不住背后高对比文字。
+ */
+@Composable
+private fun ImportLoadingOverlay(
+    hazeState: dev.chrisbanes.haze.HazeState,
+    state: ProfileImporter.ImportState,
+    modifier: Modifier = Modifier,
+) {
+    val title = when (state) {
+        is ProfileImporter.ImportState.Downloading -> "正在下载配置…"
+        ProfileImporter.ImportState.Processing -> "正在净化与校验…"
+        else -> return
+    }
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassSurface(
+            hazeState = hazeState,
+            // 加载中卡片要更「实」：tintOverride 提高不透明度，
+            // 否则遮罩后的字与卡片内文字仍会互相干扰。
+            spec = GlassSpec(
+                cornerRadius = 28.dp,
+                tintOverride = if (isSystemInDarkTheme()) {
+                    // ★ 不能太高：0.55 时标题文字与玻璃着色叠加后发灰，
+                    // 对比度不足（实测「正在下载配置…」几乎看不清）。0.42 兼顾
+                    // 遮罩隔离感与文字可读性。
+                    Color.Black.copy(alpha = 0.42f)
+                } else {
+                    Color.White.copy(alpha = 0.45f)
+                },
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(32.dp),
+        ) {
+            Column(
+                Modifier.padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "自动净化 Android 不兼容项（netlink / 外部存储路径）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

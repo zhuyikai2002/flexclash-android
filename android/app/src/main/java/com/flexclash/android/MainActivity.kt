@@ -97,6 +97,57 @@ class MainActivity : ComponentActivity() {
                 }
                 var profiles by remember { mutableStateOf(store.list().toUiItems(store.activeId)) }
                 var importBusy by remember { mutableStateOf(false) }
+                // V2.1 导入阶段（ADR-026）：驱动玻璃 Loading 与 Toast
+                val importState by ProfileImporter.importState.collectAsStateWithLifecycle()
+
+                /**
+                 * 三通道导入的统一执行器（ADR-026）。
+                 *
+                 * 成功后的收尾完全一致：写入 ProfileStore、记录 activeId、
+                 * **记录配置路径**（下次开 VPN 直接加载，见 ADR-015）、刷新列表、Toast。
+                 * URL / 本地文件 / 手写配置**共用**此函数，
+                 * 因此三条通道的净化（ConfigSanitizer）与错误处理必然一致。
+                 */
+                fun runImport(block: suspend () -> ProfileImporter.Outcome) {
+                    importBusy = true
+                    lifecycleScope.launch {
+                        val outcome = runCatching {
+                            withContext(Dispatchers.IO) { block() }
+                        }.getOrElse { error ->
+                            ProfileImporter.Outcome.Failure(
+                                "导入异常：${error.message ?: "未知错误"}",
+                            )
+                        }
+                        importBusy = false
+                        when (outcome) {
+                            is ProfileImporter.Outcome.Success -> {
+                                store.upsert(outcome.profile)
+                                store.activeId = outcome.profile.id
+                                // ★ 记录路径：下次开启 VPN 时直接加载该配置档，
+                                // 从而「启动即带节点」，无需运行期热切换（见 ADR-015）。
+                                CoreBridge.setActiveProfile(
+                                    java.io.File(
+                                        this@MainActivity.filesDir,
+                                        "profiles/${outcome.profile.fileName}",
+                                    ).absolutePath,
+                                )
+                                profiles = store.list().toUiItems(store.activeId)
+                                CoreBridge.appendHostLog(
+                                    "INFO",
+                                    "配置「${outcome.profile.name}」已导入并生效（已自动净化）",
+                                )
+                                toast("导入成功：${outcome.profile.name}")
+                            }
+
+                            is ProfileImporter.Outcome.Failure -> {
+                                CoreBridge.appendHostLog("WARN", "导入失败：${outcome.reason}")
+                                toast(outcome.reason)
+                            }
+                        }
+                    }
+                }
+
+
 
                 AppRoot(
                     state = state,
@@ -120,35 +171,20 @@ class MainActivity : ComponentActivity() {
                     onClearLogs = CoreBridge::clearLogs,
                     onForceGC = CoreBridge::forceGC,
                     importBusy = importBusy,
+                    importState = importState,
                     onImportProfile = { name, url ->
-                        importBusy = true
-                        lifecycleScope.launch {
-                            val outcome = withContext(Dispatchers.IO) {
-                                ProfileImporter.import(this@MainActivity, url, name)
-                            }
-                            importBusy = false
-                            when (outcome) {
-                                is ProfileImporter.Outcome.Success -> {
-                                    store.upsert(outcome.profile)
-                                    store.activeId = outcome.profile.id
-                                    // ★ 记录路径：下次开启 VPN 时直接加载该配置档，
-                                    // 从而「启动即带节点」，无需运行期热切换（见 ADR-015）。
-                                    CoreBridge.setActiveProfile(
-                                        java.io.File(
-                                            this@MainActivity.filesDir,
-                                            "profiles/${outcome.profile.fileName}",
-                                        ).absolutePath,
-                                    )
-                                    profiles = store.list().toUiItems(store.activeId)
-                                    CoreBridge.appendHostLog(
-                                        "INFO",
-                                        "订阅「${outcome.profile.name}」已导入并生效",
-                                    )
-                                    toast("订阅导入成功")
-                                }
-
-                                is ProfileImporter.Outcome.Failure -> toast(outcome.reason)
-                            }
+                        runImport { ProfileImporter.import(this@MainActivity, url, name) }
+                    },
+                    // ★ ADR-026：本地文件与手写配置同样必须经 ProfileImporter，
+                    // 由其统一过 ConfigSanitizer 净化网关。
+                    onImportLocal = { name, uri ->
+                        runImport {
+                            ProfileImporter.importLocal(this@MainActivity, uri, name)
+                        }
+                    },
+                    onImportManual = { name, yaml ->
+                        runImport {
+                            ProfileImporter.importManual(this@MainActivity, name, yaml)
                         }
                     },
                     onSelectProfile = { item ->
