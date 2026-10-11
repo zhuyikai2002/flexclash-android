@@ -1219,6 +1219,100 @@ Builder()
   - 背景必须有**柔和彩色渐变色块**（Mesh Gradient），否则毛玻璃没有可折射的内容，
     视觉上只是一块灰板 —— 这是玻璃效果能否"惊艳"的关键前提
 
+### ADR-021 — 策略树二层解析与规则接入（V2.0）
+
+- **状态**：已采纳（V2.0）
+- **问题**：V1.5 的 `fetchProxyGroups()` 虽已能取到 `all` 数组，但存在两个缺陷：
+  1. **未接入 `/providers/proxies`** —— 真实订阅普遍用 `proxy-providers` 定义节点，
+     这些节点只在 provider 里注册。只查 `/proxies` 会漏掉它们。
+  2. **未接入 `/rules`** —— 规则是排障与验证的核心信息（「这条流量为什么走了这个节点」）。
+
+#### 控制面契约（均查证自 v1.19.32 源码）
+
+| 用途 | 请求 | 响应 |
+|---|---|---|
+| 运行时策略树 | `GET /proxies` | `{"proxies":{"<name>":{name,type,all,now,udp,alive,history}}}` |
+| 订阅源节点 | `GET /providers/proxies` | `{"providers":{"<name>":{name,type,proxies:[…]}}}` |
+| 规则列表 | `GET /rules` | `{"rules":[{index,type,payload,proxy,size,hitCount,missCount,…}]}` |
+| 内存占用 | `GET /memory` | `{"inuse":N,"oslimit":N}`（**字节**） |
+| 单节点测速 | `GET /proxies/{name}/delay` | `{"delay":N}` / 504 / 503 |
+| 手动切换 | `PUT /proxies/{group}` | 204 |
+
+#### 二层树的正确构建（关键：不能只看 type）
+
+**外层判定**：一个条目是「代理组」当且仅当它**有 `all` 数组且非空**。
+不能靠 `type` 白名单 —— 实测 `Direct` / `Reject` 等内置条目没有 `all`，
+而某些 provider 条目的 `type` 字段并不在 `Selector/URLTest/Fallback` 列表里。
+
+**内层解析**：`all` 里是**节点名字符串**，需回到同一个 `proxies` map 里查类型：
+```kotlin
+val member = proxies.optJSONObject(name)
+nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
+```
+这样才能区分「组内嵌组」（如 GLOBAL 里套着 PROXY）与「单体节点」。
+
+**★ provider 节点并入**：把 `/providers/proxies` 的每个 provider 的
+`proxies` 数组合并进同一个 lookup map —— 订阅节点才能在组里被正确解析出类型。
+
+#### 生效节点追踪（`now` 字段的语义）
+
+`now` 是**组自身声明的当前选择**，不等同于「全局实际在用的节点」。
+因此 UI 只在 `node.name == group.now` 时打勾，且**必须以切换成功后的响应为准**，
+不能只做乐观更新后就当作已生效（本项目采用乐观更新 + 失败回滚，见 `ProxyController.select`）。
+
+#### 规则面板
+
+`/rules` 的 `hitCount` 是**运行时累计命中数** —— 这是最有价值的信息：
+它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
+规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
+
+### ADR-022 — One-Tap 连接状态机与动态渲染（V2.0）
+
+- **状态**：已采纳（V2.0）
+- **问题**：V1.x 首页有「启动内核」+「启用 VPN」两个按钮，用户必须理解
+  「内核」与「VPN」的区别并按正确顺序点两次。这是**把内部架构泄漏给用户**，
+  且极易点错 —— M5 阶段我们甚至专门修过一个 bug：代理模式运行中点 VPN 时
+  `startInternal` 被幂等判断静默吞掉（ADR-013）。
+
+- **决策：合并为单一 `toggleConnection()` 状态机**
+
+  ```
+  已连接 ──toggle──> 断开（停 Core → 停前台服务 → 撤 VPN）
+     ↑
+  未连接 ──toggle──> 连接（授权 VPN → 前台服务 → 启 Core → 挂载 TUN）
+  ```
+
+  ⚠️ **不能只删按钮不做状态机**：两个动作的顺序有严格依赖
+  （必须先有 VpnService 授权才能建立 TUN；先建 TUN 再启动内核会拿到无效 fd）。
+  合并后由 `ConnectionController` 统一编排，UI 只发一个意图。
+
+- **★ 保持不变的底线（重构不得破坏）**
+  | 约束 | 出处 |
+  |---|---|
+  | 防回环：`attachVpnProtector` 必须早于 `startTun` | ADR-004 |
+  | fd 移交：`dup().detachFd()` 三件事一次做完 | ADR-007 |
+  | TUN 继承：Reload 时整体继承 `gen.Tun` 避免 netlink 重建 | ADR-015 |
+  | `cmfa` 构建标签 | ADR-009 |
+
+  这些都在 Go 侧与 `FlexVpnService` 内，本次重构**不触碰**；
+  但 One-Tap 编排必须按正确顺序调用，否则会连带违反上述约束。
+
+- **动态 Mesh 背景（状态驱动）**
+
+  | 状态 | 色彩 | 意图 |
+  |---|---|---|
+  | 未连接 | 低饱和冷灰蓝 | 静止、沉睡 |
+  | 已连接 | 高饱和极光（靛蓝/青碧/暗紫） | 通电激活 |
+
+  实现用 `animateColorAsState`(600ms) 平滑过渡 —— 状态切换时整屏色彩"涌上来"，
+  玻璃的折射质感也随之变化。这是纯装饰层，**不影响任何网络行为**。
+
+- **看板数据源更换**
+  - ❌ 移除「实时速率 B/s」：ADR-012 已实证该值在 mihomo v1.19.32 恒为 0，
+    展示它是**产品级的失信**。
+  - ✅ 改为「活跃连接数」（来自 `/connections` 实时推送，真实可靠）
+    与「内核内存」（来自 `GET /memory` 的 `inuse`，真实字节数）。
+
 ### ADR-020 — 液态玻璃的深色模式适配（V1.6）
 
 - **状态**：已采纳（V1.6）
@@ -1435,6 +1529,9 @@ V1.3 ✅ 正式发版       — 完成  全 3 ABI 内核 + Release APK
 V1.4 ✅ 液态玻璃 + 连接控制台 — 完成  haze 玻璃 + 悬浮底栏 + 实时连接追踪 + 视觉调优（ADR-018）
 V1.5 ✅ 节点策略面板 + 批量测速 — 完成  5 组 27 节点策略树 + 真实延迟矩阵 + 手动切换
 V1.6 ✅ 图标 + 深色模式 + 纯净发版 — 完成  Vector 图标 / 深色玻璃适配 / clean Release
+V2.0 ✅ One-Tap + 二层策略树 + 规则面板 — 完成  一键连接 / 真实二层节点选择 / 动态背景
+- `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
+- 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```
 
 #### M5 验收记录（2026-10-10，API 36 模拟器arm64，debug 构建）

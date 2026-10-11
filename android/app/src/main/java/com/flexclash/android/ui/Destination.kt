@@ -5,11 +5,13 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Cable
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.automirrored.outlined.Rule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -24,6 +26,7 @@ sealed class Destination(val route: String) {
     data object Profiles : Destination("profiles")
     data object Connections : Destination("connections")
     data object ProxyConsole : Destination("proxy-console")
+    data object Rules : Destination("rules")
     data object Settings : Destination("settings")
     data object Logs : Destination("logs")
 }
@@ -46,5 +49,6 @@ val bottomNavItems: List<BottomNavItem> = listOf(
         Icons.Filled.AccountTree,
         Icons.Outlined.AccountTree,
     ),
+    BottomNavItem(Destination.Rules, "规则", Icons.AutoMirrored.Filled.Rule, Icons.AutoMirrored.Outlined.Rule),
     BottomNavItem(Destination.Settings, "设置", Icons.Filled.Settings, Icons.Outlined.Settings),
 )

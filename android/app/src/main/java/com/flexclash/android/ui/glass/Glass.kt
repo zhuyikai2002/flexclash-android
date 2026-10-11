@@ -194,14 +194,18 @@ private fun Modifier.glassEdge(
  */
 @Composable
 fun MeshGradientBackground(
+    /** 0 = 未连接（静止沉睡），1 = 已连接（通电激活）。ADR-022。 */
+    active: Float,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     // ★ 深浅色两套彩雾（V1.6）。深色下**绝不能**沿用浅色的亮斑 ——
     // 那些高饱和亮斑在深色背景上会变成刺眼的"荧光块"，
     // 且会把玻璃的通透感彻底破坏。改为深邃靛蓝/暗紫 + 极暗的折射细节。
+    // ★ active 由上层 animate*AsState 平滑驱动：连接时整屏色彩"涌上来"，
+    // 玻璃的折射质感随之变化（纯装饰层，不影响任何网络行为）。
     val dark = isSystemInDarkTheme()
-    val blobs = if (dark) darkBlobs() else lightBlobs()
+    val blobs = if (dark) darkBlobs(active) else lightBlobs(active)
 
     Box(modifier.fillMaxSize()) {
         Box(
@@ -221,41 +225,44 @@ fun MeshGradientBackground(
 private const val CANVAS_W = 1080f
 private const val CANVAS_H = 2400f
 
-private fun lightBlobs(): List<Brush> {
+private fun lightBlobs(active: Float): List<Brush> {
     val w = CANVAS_W to CANVAS_H
+    // 活跃度提升饱和度：静止时低饱和冷调，通电时高饱和极光
+    val boost = 0.45f + 0.55f * active
+    fun sat(v: Double) = (v * boost).coerceAtMost(0.85).toFloat()
     return listOf(
         Brush.radialGradient(
-            colors = listOf(Color(0xFF3D5AFE).copy(alpha = 0.62f), Color.Transparent),
+            colors = listOf(Color(0xFF3D5AFE).copy(alpha = sat(0.62)), Color.Transparent),
             center = Offset(w.first * 0.14f, w.second * 0.08f),
             radius = w.first * 0.68f,
         ),
         Brush.radialGradient(
-            colors = listOf(Color(0xFF00E5C7).copy(alpha = 0.46f), Color.Transparent),
+            colors = listOf(Color(0xFF00E5C7).copy(alpha = sat(0.46)), Color.Transparent),
             center = Offset(w.first * 0.94f, w.second * 0.22f),
             radius = w.first * 0.60f,
         ),
         Brush.radialGradient(
-            colors = listOf(Color(0xFFFF4D9D).copy(alpha = 0.42f), Color.Transparent),
+            colors = listOf(Color(0xFFFF4D9D).copy(alpha = sat(0.42)), Color.Transparent),
             center = Offset(w.first * 0.04f, w.second * 0.80f),
             radius = w.first * 0.64f,
         ),
         Brush.radialGradient(
-            colors = listOf(Color(0xFFFFB300).copy(alpha = 0.38f), Color.Transparent),
+            colors = listOf(Color(0xFFFFB300).copy(alpha = sat(0.38)), Color.Transparent),
             center = Offset(w.first * 0.88f, w.second * 0.94f),
             radius = w.first * 0.58f),
         // 高频细节：玻璃要「看得见模糊」，背后必须有锐利结构（ADR-018 ③）
         Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = 0.50f), Color.Transparent),
+            colors = listOf(Color.White.copy(alpha = sat(0.5)), Color.Transparent),
             center = Offset(w.first * 0.32f, w.second * 0.36f),
             radius = w.first * 0.10f,
         ),
         Brush.radialGradient(
-            colors = listOf(Color(0xFF7C4DFF).copy(alpha = 0.55f), Color.Transparent),
+            colors = listOf(Color(0xFF7C4DFF).copy(alpha = sat(0.55)), Color.Transparent),
             center = Offset(w.first * 0.70f, w.second * 0.52f),
             radius = w.first * 0.08f,
         ),
         Brush.radialGradient(
-            colors = listOf(Color(0xFF00E5C7).copy(alpha = 0.50f), Color.Transparent),
+            colors = listOf(Color(0xFF00E5C7).copy(alpha = sat(0.5)), Color.Transparent),
             center = Offset(w.first * 0.18f, w.second * 0.62f),
             radius = w.first * 0.07f,
         ),
@@ -270,45 +277,48 @@ private fun lightBlobs(): List<Brush> {
  * 2. 高频亮斑降到 0.10~0.18 alpha，只提供「折射细节」而不喧宾夺主；
  * 3. 色相整体偏冷偏暗，与深色 ColorScheme 的 onSurface(#E6EAF6) 形成对比。
  */
-private fun darkBlobs(): List<Brush> {
+private fun darkBlobs(active: Float): List<Brush> {
     val w = CANVAS_W to CANVAS_H
+    // 活跃度提升饱和度：静止时低饱和冷调，通电时高饱和极光
+    val boost = 0.40f + 0.60f * active
+    fun sat(v: Double) = (v * boost).coerceAtMost(0.85).toFloat()
     return listOf(
         // 左上 深靛蓝
         Brush.radialGradient(
-            colors = listOf(Color(0xFF1E3A8A).copy(alpha = 0.55f), Color.Transparent),
+            colors = listOf(Color(0xFF1E3A8A).copy(alpha = sat(0.55)), Color.Transparent),
             center = Offset(w.first * 0.14f, w.second * 0.08f),
             radius = w.first * 0.68f,
         ),
         // 右上 暗紫
         Brush.radialGradient(
-            colors = listOf(Color(0xFF4C1D95).copy(alpha = 0.42f), Color.Transparent),
+            colors = listOf(Color(0xFF4C1D95).copy(alpha = sat(0.42)), Color.Transparent),
             center = Offset(w.first * 0.94f, w.second * 0.22f),
             radius = w.first * 0.60f,
         ),
         // 左下 暗青
         Brush.radialGradient(
-            colors = listOf(Color(0xFF0E7490).copy(alpha = 0.34f), Color.Transparent),
+            colors = listOf(Color(0xFF0E7490).copy(alpha = sat(0.34)), Color.Transparent),
             center = Offset(w.first * 0.04f, w.second * 0.80f),
             radius = w.first * 0.64f,
         ),
         // 右下 品红余韵（暗）
         Brush.radialGradient(
-            colors = listOf(Color(0xFF9D174D).copy(alpha = 0.28f), Color.Transparent),
+            colors = listOf(Color(0xFF9D174D).copy(alpha = sat(0.28)), Color.Transparent),
             center = Offset(w.first * 0.88f, w.second * 0.94f),
             radius = w.first * 0.58f),
         // ★ 高频折射细节：极暗，只在模糊时提供"揉开"的质感
         Brush.radialGradient(
-            colors = listOf(Color(0xFF60A5FA).copy(alpha = 0.16f), Color.Transparent),
+            colors = listOf(Color(0xFF60A5FA).copy(alpha = sat(0.16)), Color.Transparent),
             center = Offset(w.first * 0.32f, w.second * 0.36f),
             radius = w.first * 0.10f,
         ),
         Brush.radialGradient(
-            colors = listOf(Color(0xFFA78BFA).copy(alpha = 0.14f), Color.Transparent),
+            colors = listOf(Color(0xFFA78BFA).copy(alpha = sat(0.14)), Color.Transparent),
             center = Offset(w.first * 0.70f, w.second * 0.52f),
             radius = w.first * 0.08f,
         ),
         Brush.radialGradient(
-            colors = listOf(Color(0xFF22D3EE).copy(alpha = 0.12f), Color.Transparent),
+            colors = listOf(Color(0xFF22D3EE).copy(alpha = sat(0.12)), Color.Transparent),
             center = Offset(w.first * 0.18f, w.second * 0.62f),
             radius = w.first * 0.07f,
         ),

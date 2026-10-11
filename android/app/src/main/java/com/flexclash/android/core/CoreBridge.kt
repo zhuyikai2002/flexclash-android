@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -65,6 +64,7 @@ object CoreBridge {
  */
 private const val CONTROL_PLANE_SETTLE_MS = 800L
 
+
 private const val CONFIG_PROXY = "config.yaml"
     private const val CONFIG_VPN = "config-vpn.yaml"
     private const val MIXED_PORT = 7890
@@ -96,6 +96,7 @@ private const val CONFIG_PROXY = "config.yaml"
         }
     }
 
+    
     /** 记录当前配置档，供 VPN 启动时直接加载。 */
     fun setActiveProfile(path: String?) {
         activeProfilePath = path
@@ -207,6 +208,9 @@ private const val CONFIG_PROXY = "config.yaml"
         trafficScope.launch {
             delay(CONTROL_PLANE_SETTLE_MS)
             proxyController.refresh(force = true)
+            // ★ 内存订阅同样必须等控制面就绪。
+            // `/memory` 是 WebSocket 长连接，过早发起会撞上 ReCreateServer 而失败。
+            proxyController.subscribeMemory()
         }
     }
 
@@ -215,6 +219,7 @@ private const val CONFIG_PROXY = "config.yaml"
         // 控制面已消失，策略树与测速结果一并失效（ADR-019）。
         // 仅在**内核停止**时清空；模式切换导致的控制面重建不清（见 openStream 注释）
         if (_state.value.status != CoreStatus.RUNNING) proxyController.invalidate()
+        else proxyController.unsubscribeMemory()
         _traffic.value = null
         _connections.value = emptyList()
         _connectionCount.value = 0

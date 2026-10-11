@@ -1,6 +1,17 @@
 package com.flexclash.android.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,191 +29,314 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flexclash.android.core.CoreState
 import com.flexclash.android.core.CoreStatus
 import com.flexclash.android.core.LogLine
+import com.flexclash.android.core.MemoryUsage
 import com.flexclash.android.ui.GlassBar
-import com.flexclash.android.ui.components.GlassControlDeck
 import com.flexclash.android.ui.components.ScreenHeader
-import com.flexclash.android.ui.components.VpnButton
 import com.flexclash.android.ui.glass.GlassSpec
 import com.flexclash.android.ui.glass.GlassSurface
-import com.flexclash.android.ui.model.TrafficSnapshot
-import com.flexclash.android.ui.model.formatRate
 import dev.chrisbanes.haze.HazeState
 
 /**
- * 首页（V1.4 液态玻璃版）。
+ * 首页（V2.0 One-Tap 版）。
  *
- * 相对 V1.1 的变化：
- * - 全面改用 [GlassSurface]，所有卡片都是真实背景模糊；
- * - 去掉 `Scaffold` 的截断式布局，改为沉浸式滚动 + 悬浮底栏覆盖；
- * - 保留一体化启停按钮、运行时长与实时速率区。
+ * - 双按钮合并为**单一主控开关**（ADR-022）：用户不再需要理解
+ *   「内核 / VPN」的区别，也不必按正确顺序点两次；
+ * - 移除恒为 `0 B/s` 的速率面板 —— 那是产品级的失信（ADR-012），
+ *   改为两块**真实数据**微卡：活跃连接数与内核内存。
  */
 @Composable
 fun HomeScreen(
     hazeState: HazeState,
     state: CoreState,
-    traffic: TrafficSnapshot?,
     activeConnections: Int,
+    memory: MemoryUsage,
     uptime: String,
-    onToggleCore: () -> Unit,
-    onToggleVpn: () -> Unit,
+    onToggleConnection: () -> Unit,
     onOpenLogs: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val busy = state.status == CoreStatus.STARTING || state.status == CoreStatus.STOPPING
+    val connected = state.status == CoreStatus.RUNNING && state.vpn
     val running = state.status == CoreStatus.RUNNING
 
-    Box(Modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = GlassBar.topInset + 12.dp)
+            // ★ 底部留白，保证末项能滚到悬浮玻璃栏上方（ADR-016 布局契约）
+            .padding(bottom = GlassBar.contentBottomPadding),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // 标题 + 日志入口
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ScreenHeader(
+                hazeState = hazeState,
+                title = "FlexClash",
+                subtitle = state.version,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.24f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconButton(onClick = onOpenLogs) {
+                    Icon(
+                        Icons.Outlined.Description,
+                        contentDescription = "打开内核日志",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // ★ One-Tap 主控开关
+        OneTapDeck(
+            hazeState = hazeState,
+            connected = connected,
+            running = running,
+            busy = busy,
+            uptime = uptime,
+            detail = state.detail,
+            onClick = onToggleConnection,
+        )
+
+        // 真实数据看板：活跃连接数 + 内核内存
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricCard(
+                hazeState = hazeState,
+                icon = { Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                label = "活跃连接",
+                value = "$activeConnections",
+                unit = "条",
+                accent = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            MetricCard(
+                hazeState = hazeState,
+                icon = { Icon(Icons.Filled.Memory, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                label = "内核内存",
+                value = formatBytes(memory.inuseBytes),
+                unit = null,
+                accent = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/**
+ * One-Tap 主控开关。
+ *
+ * 连接时带**呼吸动画**（无限循环的缩放 + 光晕），传达"正在工作"的持续状态；
+ * 断开时静态。这比两个语义模糊的按钮更符合用户直觉。
+ */
+@Composable
+private fun OneTapDeck(
+    hazeState: HazeState,
+    connected: Boolean,
+    running: Boolean,
+    busy: Boolean,
+    uptime: String,
+    detail: String,
+    onClick: () -> Unit,
+) {
+    // 呼吸动画：仅在已连接时运行
+    val breathe = rememberInfiniteTransition(label = "breathe")
+    val pulse by breathe.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulse",
+    )
+    val glow by breathe.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "glow",
+    )
+
+    val accent = when {
+        busy -> MaterialTheme.colorScheme.onSurfaceVariant
+        connected -> MaterialTheme.colorScheme.primary
+        running -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = when {
+        busy -> "连接中…"
+        connected -> "已连接"
+        running -> "内核运行中"
+        else -> "一键连接"
+    }
+
+    GlassSurface(
+        hazeState = hazeState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .clickable(enabled = !busy, onClick = onClick),
+        spec = GlassSpec(tintOverride = accent.copy(alpha = 0.14f), blurRadius = 30.dp),
+    ) {
         Column(
             Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(top = GlassBar.topInset + 12.dp)
-                // ★ 底部留白，保证末项能滚到悬浮玻璃栏上方
-                .padding(bottom = GlassBar.contentBottomPadding),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .fillMaxWidth()
+                .padding(vertical = 26.dp, horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 标题 + 日志入口
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ScreenHeader(
-                    hazeState = hazeState,
-                    title = "FlexClash",
-                    subtitle = state.version,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(10.dp))
+            // 发光圆盘 + 电源图标
+            Box(contentAlignment = Alignment.Center) {
+                if (connected) {
+                    Box(
+                        Modifier
+                            .size(78.dp)
+                            .graphicsLayer {
+                                val s = if (busy) 1f else pulse
+                                scaleX = s
+                                scaleY = s
+                                alpha = glow
+                            }
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.30f)),
+                    )
+                }
                 Box(
                     Modifier
-                        .size(46.dp)
-                        .background(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.24f),
-                            RoundedCornerShape(15.dp),
-                        ),
+                        .size(64.dp)
+                        .scale(if (connected && !busy) pulse else 1f)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = if (connected) 0.22f else 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    IconButton(onClick = onOpenLogs) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 2.5.dp,
+                            color = accent,
+                        )
+                    } else {
                         Icon(
-                            Icons.Outlined.Description,
-                            contentDescription = "打开内核日志",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Icons.Filled.PowerSettingsNew,
+                            contentDescription = label,
+                            tint = accent,
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                 }
             }
 
-            // 运行状态卡
-            GlassSurface(
-                hazeState = hazeState,
-                spec = GlassSpec(tintAlpha = 0.13f, blurRadius = 30.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusDot(running)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = if (running) "运行中" else "已停止",
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        if (running) {
-                            Text(
-                                text = uptime,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    MetaRow("运行详情", state.detail)
-                    if (running) {
-                        MetaRow("活跃连接", "$activeConnections 条")
-                    }
-                }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = when {
+                    connected && uptime.isNotBlank() -> "$uptime · $detail"
+                    else -> detail.ifBlank { "点按连接全部流量" }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+            )
+        }
+    }
+}
+
+/** 真实数据微卡（连接数 / 内存）。 */
+@Composable
+private fun MetricCard(
+    hazeState: HazeState,
+    icon: @Composable () -> Unit,
+    label: String,
+    value: String,
+    unit: String?,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    GlassSurface(
+        hazeState = hazeState,
+        spec = GlassSpec(cornerRadius = 20.dp, blurRadius = 26.dp),
+        modifier = modifier,
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) { icon() }
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-
-            GlassControlDeck(
-                hazeState = hazeState,
-                running = running,
-                busy = busy,
-                onToggleCore = onToggleCore,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            VpnButton(
-                active = state.vpn,
-                busy = busy,
-                onClick = onToggleVpn,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            // 实时速率
-            GlassSurface(
-                hazeState = hazeState,
-                spec = GlassSpec(tintAlpha = 0.11f, blurRadius = 28.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(20.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("实时速率", style = MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Filled.Link,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "$activeConnections 条活跃",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        RateColumn(
-                            icon = { Icon(Icons.Filled.ArrowUpward, contentDescription = "上行") },
-                            label = "上行",
-                            value = traffic?.let { formatRate(it.upBytesPerSecond) },
-                            accent = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        RateColumn(
-                            icon = { Icon(Icons.Filled.ArrowDownward, contentDescription = "下行") },
-                            label = "下行",
-                            value = traffic?.let { formatRate(it.downBytesPerSecond) },
-                            accent = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (unit != null) {
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        unit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 3.dp),
+                    )
                 }
             }
         }
     }
+}
+
+/** 字节格式化（内核内存用，非速率）。 */
+private fun formatBytes(bytes: Long): String = when {
+    bytes <= 0 -> "--"
+    bytes < 1024 * 1024 -> "${(bytes / 1024.0).let { String.format(java.util.Locale.US, "%.0f", it) }} KB"
+    else -> String.format(java.util.Locale.US, "%.1f", bytes / 1024.0 / 1024) + " MB"
 }
 
 /** 内核日志二级页（不占主导航）。 */
@@ -251,70 +385,5 @@ fun LogsScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun StatusDot(running: Boolean) {
-    Box(
-        Modifier
-            .size(12.dp)
-            .background(
-                if (running) Color(0xFF2E7D32) else Color(0xFF9E9E9E),
-                CircleShape,
-            ),
-    )
-}
-
-@Composable
-private fun MetaRow(label: String, value: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.fillMaxWidth(0.68f),
-            textAlign = androidx.compose.ui.text.style.TextAlign.End,
-        )
-    }
-}
-
-@Composable
-private fun RateColumn(
-    icon: @Composable () -> Unit,
-    label: String,
-    value: String?,
-    accent: Color,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(28.dp).background(accent.copy(alpha = 0.14f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) { icon() }
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = value ?: "--",
-            style = MaterialTheme.typography.titleMedium,
-            color = if (value == null) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-        )
     }
 }

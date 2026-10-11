@@ -8,9 +8,13 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -20,10 +24,9 @@ data class ProxyNode(
     val name: String,
     val type: String,
     val alive: Boolean,
-) {
-    /** 该节点本身是否可被手动选中（Selector 才有意义）。 */
-    val selectable: Boolean get() = true
-}
+    /** 内层节点自身是否可被手动选中 —— 内嵌的子组由内核自动决策。 */
+    val selectable: Boolean = true,
+)
 
 /**
  * 一个策略组（Selector / URLTest / Fallback / LoadBalance…）。
@@ -39,6 +42,19 @@ data class ProxyGroup(
     /** 仅 Selector 支持手动切换 —— 与内核 `SelectAble` 判定一致。 */
     val selectable: Boolean get() = type.equals("Selector", ignoreCase = true)
 }
+
+/** 一条路由规则（`GET /rules`）。 */
+data class RuleItem(
+    val index: Int,
+    val type: String,
+    val payload: String,
+    val proxy: String,
+    /** 运行时累计命中次数 —— 直接反映「这条规则处理了多少流量」。 */
+    val hitCount: Long,
+)
+
+/** 内核内存占用（`GET /memory`，字节）。 */
+data class MemoryUsage(val inuseBytes: Long, val osLimitBytes: Long)
 
 /** 单节点测速结果。 */
 sealed interface LatencyResult {
@@ -86,6 +102,10 @@ class ProxyClient(
             .readTimeout(8, TimeUnit.SECONDS)
             .writeTimeout(5, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
+            // ★ 显式放大每主机并发。默认 5 在「内存轮询 + 批量测速 + 策略树」
+            // 同时发生时会被瞬间占满并饿死其余请求（实测导致 /memory 永不返回）。
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .dispatcher(Dispatcher().apply { maxRequests = 16; maxRequestsPerHost = 16 })
             .build()
     }
 
@@ -99,30 +119,73 @@ class ProxyClient(
      * 其中每个策略组同时也是它自己成员列表里的一项，故需按名字去重。
      */
     suspend fun fetchProxyGroups(): List<ProxyGroup> = withContext(Dispatchers.IO) {
-        val body = get("$BASE/proxies") ?: return@withContext emptyList()
+        val raw = get("$BASE/proxies") ?: return@withContext emptyList()
+        // ★ 必须同时拉 provider：真实订阅用 proxy-providers 定义节点，
+        // 这些节点只在 provider 里注册，只查 /proxies 会漏掉（ADR-021）。
+        val providerNodes = fetchProviderNodes()
+        parseGroupTree(raw, providerNodes)
+    }
+
+    /**
+     * 拉取订阅源（`GET /providers/proxies`）中的全部节点，作为类型查表的补充。
+     *
+     * 失败不致命 —— 没有 provider 的配置（本地 YAML）依然可用 `/proxies` 正常渲染。
+     */
+    private fun fetchProviderNodes(): JSONObject = runCatching {
+        val body = get("$BASE/providers/proxies") ?: return@runCatching JSONObject()
+        val providers = JSONObject(body).optJSONObject("providers") ?: return@runCatching JSONObject()
+        val merged = JSONObject()
+        val names = providers.keys()
+        while (names.hasNext()) {
+            val key = names.next()
+            val obj = providers.optJSONObject(key) ?: continue
+            val arr = obj.optJSONArray("proxies") ?: continue
+            for (i in 0 until arr.length()) {
+                val node = arr.optJSONObject(i) ?: continue
+                val name = node.optString("name").takeIf { it.isNotBlank() } ?: continue
+                merged.put(name, node)
+            }
+        }
+        merged
+    }.getOrElse { error ->
+        Log.w(TAG, "parse /providers/proxies failed: ${error.message}")
+        JSONObject()
+    }
+
+    /**
+     * 二层策略树解析（ADR-021）。
+     *
+     * ★ 外层判定用「**有非空 all 数组**」而非 `type` 白名单：
+     * 内置的 Direct / Reject 没有 `all`，而某些 provider 条目的 type
+     * 不在 Selector/URLTest/Fallback 列表里，用白名单会漏。
+     *
+     * ★ 内层必须**回到 map 查类型**：`all` 里只有名字，
+     * 不知道类型就无法区分「组内嵌组」与「单体节点」。
+     */
+    private fun parseGroupTree(raw: String, providerNodes: JSONObject): List<ProxyGroup> =
         runCatching {
-            val root = JSONObject(body)
-            val proxies = root.optJSONObject("proxies") ?: return@runCatching emptyList()
+            val root = JSONObject(raw)
+            val proxies = root.optJSONObject("proxies") ?: return emptyList()
 
             val groups = mutableListOf<ProxyGroup>()
-            val names = proxies.keys()
-            while (names.hasNext()) {
-                val name = names.next()
+            val keys = proxies.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
                 val obj = proxies.optJSONObject(name) ?: continue
-
-                // 「有成员」即策略组；单个节点没有 all 字段。
                 val all = obj.optJSONArray("all") ?: continue
+                if (all.length() == 0) continue
 
                 val type = obj.optString("type", "Selector")
                 val nodes = mutableListOf<ProxyNode>()
                 for (i in 0 until all.length()) {
                     val memberName = all.optString(i).takeIf { it.isNotBlank() } ?: continue
-                    // 成员自身也可能是组（GLOBAL 里套着 PROXY），此处只取名字与类型。
-                    val memberObj = proxies.optJSONObject(memberName)
+                    val meta = proxies.optJSONObject(memberName) ?: providerNodes.optJSONObject(memberName)
                     nodes += ProxyNode(
                         name = memberName,
-                        type = memberObj?.optString("type") ?: type,
-                        alive = memberObj?.optBoolean("alive", true) ?: true,
+                        type = meta?.optString("type") ?: "—",
+                        alive = meta?.optBoolean("alive", true) ?: true,
+                        // 内嵌组（自身也有 all）由内核自动决策，不可手动切换
+                        selectable = meta?.optJSONArray("all") == null,
                     )
                 }
                 if (nodes.isEmpty()) continue
@@ -134,10 +197,34 @@ class ProxyClient(
                     now = obj.optString("now").takeIf { it.isNotBlank() },
                 )
             }
-            // GLOBAL 通常排在最后且包含全部组，UI 上放最前面更像「总览」。
+            // GLOBAL 含全部组，放最前面更像"总览"
             groups.sortedByDescending { it.name.equals("GLOBAL", ignoreCase = true) }
         }.getOrElse { error ->
-            Log.w(TAG, "parse /proxies failed: ${error.message}")
+            Log.w(TAG, "parse group tree failed: ${error.message}")
+            emptyList()
+        }
+
+    /** 拉取路由规则（`GET /rules`）。 */
+    suspend fun fetchRules(): List<RuleItem> = withContext(Dispatchers.IO) {
+        val body = get("$BASE/rules") ?: return@withContext emptyList()
+        runCatching {
+            val arr = JSONObject(body).optJSONArray("rules") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    add(
+                        RuleItem(
+                            index = r.optInt("index", i),
+                            type = r.optString("type", "—"),
+                            payload = r.optString("payload"),
+                            proxy = r.optString("proxy", "—"),
+                            hitCount = r.optLong("hitCount", 0L),
+                        ),
+                    )
+                }
+            }
+        }.getOrElse { error ->
+            Log.w(TAG, "parse /rules failed: ${error.message}")
             emptyList()
         }
     }
@@ -197,6 +284,52 @@ class ProxyClient(
                 false
             }
         }
+
+    /**
+     * 订阅内核内存（`ws://127.0.0.1:9090/memory`）。
+     *
+     * ★★ 为什么必须用 WebSocket 而不是 HTTP GET（实测踩过的坑）：
+     * mihomo 的 `/memory` **不是查询端点，而是每秒 flush 一次的无限流**
+     * （hub/route/server.go 的 `memory()`：内部 `for range tick.C` 永不退出）。
+     * 用普通 GET 请求它，响应体**永远不会结束**，OkHttp 的 readTimeout 也救不了
+     * ——因为连接始终在正常传输数据，「读超时」条件不成立。
+     * 实测症状：`fetchMemory()` 永久阻塞，并把整个 OkHttp 连接池占死。
+     *
+     * 正确做法与 `/connections` 一致：升级为 WebSocket，逐帧解析 `{inuse, oslimit}`。
+     *
+     * @return 关闭句柄（调用方负责在生命周期结束时 close）。
+     */
+    fun subscribeMemory(onUpdate: (MemoryUsage) -> Unit): WebSocket {
+        val wsClient = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS) // 长连接，不设读超时
+            .retryOnConnectionFailure(true)
+            .build()
+        return wsClient.newWebSocket(
+            Request.Builder().url("$WS_BASE/memory?token=${secretProvider()}").build(),
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    Log.i(TAG, "memory stream connected")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    runCatching {
+                        val obj = JSONObject(text)
+                        onUpdate(
+                            MemoryUsage(
+                                inuseBytes = obj.optLong("inuse", 0L),
+                                osLimitBytes = obj.optLong("oslimit", 0L),
+                            ),
+                        )
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                    Log.w(TAG, "memory stream failed: ${t.message}")
+                }
+            },
+        )
+    }
 
     /** 关闭连接池。内核停止时调用。 */
     fun shutdown() {
@@ -273,6 +406,9 @@ class ProxyClient(
     private companion object {
         const val TAG = "ProxyClient"
         const val BASE = "http://127.0.0.1:9090"
+
+        /** WebSocket 基址（控制面仅监听环回）。 */
+        const val WS_BASE = "ws://127.0.0.1:9090"
         const val TIMEOUT_MS = 5000
 
         const val MAX_CONCURRENCY = 8

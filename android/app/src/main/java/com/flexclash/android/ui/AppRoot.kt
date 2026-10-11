@@ -46,19 +46,22 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.flexclash.android.core.Connection
 import com.flexclash.android.core.CoreState
+import com.flexclash.android.core.CoreStatus
 import com.flexclash.android.core.LogLine
 import com.flexclash.android.core.ProxyGroup
+import com.flexclash.android.core.RuleItem
 import com.flexclash.android.ui.glass.GlassSpec
 import com.flexclash.android.ui.glass.GlassSurface
 import com.flexclash.android.ui.glass.MeshGradientBackground
 import com.flexclash.android.ui.glass.hazeSourceOf
-import com.flexclash.android.ui.model.TrafficSnapshot
+import com.flexclash.android.core.MemoryUsage
 import com.flexclash.android.ui.screens.ConnectionsScreen
 import com.flexclash.android.ui.screens.HomeScreen
 import com.flexclash.android.ui.screens.LogsScreen
 import com.flexclash.android.ui.screens.ProfileItem
 import com.flexclash.android.ui.screens.ProfilesScreen
 import com.flexclash.android.ui.screens.ProxyConsoleScreen
+import com.flexclash.android.ui.screens.RulesScreen
 import com.flexclash.android.ui.screens.SettingsScreen
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
@@ -96,17 +99,17 @@ fun AppRoot(
     state: CoreState,
     logs: List<LogLine>,
     profiles: List<ProfileItem>,
-    traffic: TrafficSnapshot?,
     activeConnections: Int,
+    memory: MemoryUsage,
     uptime: String,
     connections: List<Connection>,
     proxyGroups: List<ProxyGroup>,
     proxyDelays: Map<String, Int>,
     proxyTesting: Set<String>,
+    rules: List<RuleItem>,
     onSelectNode: (ProxyGroup, String) -> Unit,
     onTestGroup: (ProxyGroup) -> Unit,
-    onToggleCore: () -> Unit,
-    onToggleVpn: () -> Unit,
+    onToggleConnection: () -> Unit,
     onClearLogs: () -> Unit,
     onForceGC: () -> Unit,
     importBusy: Boolean,
@@ -118,6 +121,16 @@ fun AppRoot(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val hazeState = rememberHazeState()
+
+    // ★ 状态驱动的背景活跃度（ADR-022）：未连接 0 / 已连接 1，600ms 平滑过渡。
+    // 连接瞬间整屏色彩"涌上来"，玻璃的折射质感随之变化。纯装饰层。
+    val connected = state.status == CoreStatus.RUNNING && state.vpn
+    val activeTarget = if (connected) 1f else 0f
+    val active by animateFloatAsState(
+        targetValue = activeTarget,
+        animationSpec = tween(600),
+        label = "meshActive",
+    )
 
     val showBottomBar = bottomNavItems.any { item ->
         currentDestination?.hierarchy?.any { it.route == item.destination.route } == true
@@ -133,7 +146,7 @@ fun AppRoot(
         //
         // 底栏刻意留在 source **之外**：否则玻璃会采样到自身，形成反馈。
         Box(Modifier.fillMaxSize().hazeSourceOf(hazeState)) {
-            MeshGradientBackground {
+            MeshGradientBackground(active = active) {
                 NavHost(
                     navController = navController,
                     startDestination = Destination.Home.route,
@@ -143,11 +156,10 @@ fun AppRoot(
                         HomeScreen(
                             hazeState = hazeState,
                             state = state,
-                            traffic = traffic,
                             activeConnections = activeConnections,
+                            memory = memory,
                             uptime = uptime,
-                            onToggleCore = onToggleCore,
-                            onToggleVpn = onToggleVpn,
+                            onToggleConnection = onToggleConnection,
                             onOpenLogs = { navController.navigate(Destination.Logs.route) },
                         )
                     }
@@ -178,6 +190,10 @@ fun AppRoot(
                             onSelect = onSelectNode,
                             onTestGroup = onTestGroup,
                         )
+                    }
+
+                    composable(Destination.Rules.route) {
+                        RulesScreen(hazeState = hazeState, rules = rules)
                     }
 
                     composable(Destination.Settings.route) {

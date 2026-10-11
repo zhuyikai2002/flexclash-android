@@ -16,6 +16,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -68,7 +69,8 @@ class MainActivity : ComponentActivity() {
             FlexClashTheme {
                 val state by CoreBridge.state.collectAsStateWithLifecycle()
                 val logs by CoreBridge.logs.collectAsStateWithLifecycle()
-                val traffic by CoreBridge.traffic.collectAsStateWithLifecycle()
+                val memory by CoreBridge.proxyController.memory.collectAsStateWithLifecycle()
+                val rules by CoreBridge.proxyController.rules.collectAsStateWithLifecycle()
                 val activeConns by CoreBridge.connectionCount.collectAsStateWithLifecycle()
                 val liveConns by CoreBridge.connections.collectAsStateWithLifecycle()
                 // V1.5 策略树与测速状态（ADR-019）
@@ -78,6 +80,21 @@ class MainActivity : ComponentActivity() {
                 val uptime by rememberUptime(state.status == CoreStatus.RUNNING)
 
                 val store = remember { ProfileStore(this@MainActivity) }
+                // ★ 进程重启后 CoreBridge 的 activeProfilePath 是空的，
+                // 必须从持久化的 ProfileStore 恢复，否则「开 VPN 不带节点」
+                // —— 用户选好的配置在重启后凭空失效。
+                LaunchedEffect(Unit) {
+                    store.activeId?.let { id ->
+                        store.list().firstOrNull { it.id == id }?.let { record ->
+                            CoreBridge.setActiveProfile(
+                                java.io.File(
+                                    this@MainActivity.filesDir,
+                                    "profiles/${record.fileName}",
+                                ).absolutePath,
+                            )
+                        }
+                    }
+                }
                 var profiles by remember { mutableStateOf(store.list().toUiItems(store.activeId)) }
                 var importBusy by remember { mutableStateOf(false) }
 
@@ -85,12 +102,13 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     logs = logs,
                     profiles = profiles,
-                    traffic = traffic,
                     activeConnections = activeConns,
+                    memory = memory,
                     connections = liveConns,
                     proxyGroups = proxyGroups,
                     proxyDelays = proxyDelays,
                     proxyTesting = proxyTesting,
+                    rules = rules,
                     onSelectNode = { group, node ->
                         CoreBridge.proxyController.select(group, node)
                     },
@@ -98,8 +116,7 @@ class MainActivity : ComponentActivity() {
                         CoreBridge.proxyController.testGroup(group)
                     },
                     uptime = uptime,
-                    onToggleCore = ::dispatchToggle,
-                    onToggleVpn = ::dispatchVpn,
+                    onToggleConnection = ::toggleConnection,
                     onClearLogs = CoreBridge::clearLogs,
                     onForceGC = CoreBridge::forceGC,
                     importBusy = importBusy,
@@ -190,27 +207,40 @@ class MainActivity : ComponentActivity() {
         return "%02d:%02d:%02d".format(h, m, s)
     }
 
-    private fun dispatchToggle() {
-        when (CoreBridge.state.value.status) {
-            CoreStatus.RUNNING, CoreStatus.STARTING -> CoreService.stop(this)
-            else -> CoreService.start(this)
-        }
-    }
-
     /**
-     * VPN 模式开关。必须先经 [VpnService.prepare] 获取用户授权，
-     * 再启动 [FlexVpnService] 建立隧道。
+     * ★ One-Tap 连接（ADR-022）。
+     *
+     * 合并了原来的「启动内核」+「启用 VPN」两个按钮 —— 用户不该需要理解
+     * 「内核」与「VPN」的区别，更不该需要按正确顺序点两次。
+     *
+     * 连接顺序有**硬依赖**，不可调换：
+     * 1. [VpnService.prepare] 授权 —— 没有授权就无法建立 TUN；
+     * 2. [CoreService] 前台服务 —— 保证内核进程存活；
+     * 3. [FlexVpnService] 建立隧道并把 fd 交给 Go 启动内核。
+     *
+     * 断开则严格逆序：先停内核（Go 经 sing-tun 关闭 fd，ADR-007），
+     * 再撤 VPN，最后停前台服务 —— 顺序颠倒会让内核向已失效的隧道写数据而耗尽 fd。
      */
-    private fun dispatchVpn() {
-        if (CoreBridge.state.value.vpn) {
+    private fun toggleConnection() {
+        val state = CoreBridge.state.value
+        val connected = state.status == CoreStatus.RUNNING && state.vpn
+
+        if (connected || state.status == CoreStatus.STOPPING) {
+            // 断开：逆序拆除
+            CoreService.stop(this)
             FlexVpnService.stop(this)
             return
         }
-        // prepare() 返回 null 表示已获得授权；否则返回需要弹出的授权 Intent。
+        if (state.status == CoreStatus.STARTING) return
+
+        // 连接：正向编排
+        CoreService.start(this)
         val consent = VpnService.prepare(this)
         if (consent == null) {
             FlexVpnService.start(this)
         } else {
+            // 未授权：先弹授权。授权成功后现有回调会启动 FlexVpnService，
+            // 拒绝则有明确提示并保持未连接态（此时前台服务空转，用户可再次点击）。
             vpnAuthorization.launch(consent)
         }
     }

@@ -48,6 +48,19 @@ class ProxyController(
     /** 正在测速的节点名集合，驱动 UI 上的进度指示。 */
     val testing: StateFlow<Set<String>> = _testing.asStateFlow()
 
+    private val _rules = MutableStateFlow<List<RuleItem>>(emptyList())
+
+    /** 路由规则（`GET /rules`）。 */
+    val rules: StateFlow<List<RuleItem>> = _rules.asStateFlow()
+
+    private val _memory = MutableStateFlow(MemoryUsage(0L, 0L))
+
+    /** 内存订阅句柄；非 null 表示正在订阅。 */
+    private var memorySocket: okhttp3.WebSocket? = null
+
+    /** 内核内存占用（`GET /memory`）。 */
+    val memory: StateFlow<MemoryUsage> = _memory.asStateFlow()
+
     private val _message = MutableStateFlow<String?>(null)
 
     /** 一次性提示文案（切换失败等），UI 消费后调用 [consumeMessage] 清空。 */
@@ -71,6 +84,8 @@ class ProxyController(
                 loaded = true
             }
             Log.i(TAG, "proxy groups loaded: ${list.size}")
+            // 规则与内存随策略树一并拉取（同一控制面，避免额外往返）
+            _rules.value = client.fetchRules()
         }
     }
 
@@ -80,6 +95,30 @@ class ProxyController(
         _groups.value = emptyList()
         _delays.value = emptyMap()
         _testing.value = emptySet()
+        _rules.value = emptyList()
+        unsubscribeMemory()
+    }
+
+    /**
+     * 订阅内核内存（首页看板数据源）。
+     *
+     * ★ 用 WebSocket 而非 HTTP 轮询：`/memory` 是每秒推送的**无限流**，
+     * 普通的 GET 请求永远不会返回（详见 [ProxyClient.subscribeMemory]）。
+     *
+     * 内核重启或模式切换后控制面会重建，需重新订阅 —— 由调用方在
+     * 控制面可用时再次调用本方法。
+     */
+    fun subscribeMemory() {
+        if (memorySocket != null) return
+        memorySocket = client.subscribeMemory { usage ->
+            _memory.value = usage
+        }
+    }
+
+    fun unsubscribeMemory() {
+        memorySocket?.close(NORMAL_CLOSURE, "lifecycle")
+        memorySocket = null
+        _memory.value = MemoryUsage(0L, 0L)
     }
 
     /**
@@ -146,6 +185,7 @@ class ProxyController(
     }
 
     fun shutdown() {
+        unsubscribeMemory()
         client.shutdown()
     }
 
@@ -154,5 +194,7 @@ class ProxyController(
 
         /** 延迟值约定：代表超时或不可达。 */
         const val TIMEOUT = -1
+
+        private const val NORMAL_CLOSURE = 1000
     }
 }
