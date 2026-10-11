@@ -38,6 +38,7 @@ fun SettingsScreen(
     hazeState: dev.chrisbanes.haze.HazeState,
     state: CoreState,
     onForceGC: () -> Unit,
+    onOpenSplitTunnel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -72,7 +73,22 @@ fun SettingsScreen(
                     }
                 }
 
-                SectionLabel("规划中（V1.2）")
+                SectionLabel("网络（V2.2）")
+                InfoCard {
+                    SettingRow(
+                        title = "分应用代理",
+                        subtitle = "让指定应用绕过隧道直连（如国内 App 不走代理）",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenSplitTunnel,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("配置分应用代理")
+                    }
+                }
+
+                SectionLabel("规划中")
                 InfoCard {
                     SettingRow("监听端口", "需内核 Reload 导出后开放")
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))

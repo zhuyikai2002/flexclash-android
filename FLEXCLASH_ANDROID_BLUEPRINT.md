@@ -1266,6 +1266,51 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-027 — 分应用代理与快捷磁贴（V2.2）
+
+- **状态**：已采纳（V2.2）
+- **目标**：补齐 Android 独占的两项Daily Driver 必需能力。
+
+#### 分应用代理（Split Tunneling）
+
+`VpnService.Builder` 提供两种互斥模式：
+
+| 方法 | 语义 | 风险 |
+|---|---|---|
+| `addAllowedApplication(pkg)` | **白名单**：只有列出的应用走 VPN | 未列出的全部直连 |
+| `addDisallowedApplication(pkg)` | **黑名单**：列出的应用绕过 VPN | 未列出的全部走 VPN |
+
+⚠️ **两者不可混用**，混用会让 `establish()` 抛 `IllegalArgumentException`
+（系统不允许同时指定允许与禁止列表）。
+
+**决策**：采用**黑名单模式**（`addDisallowedApplication`）。
+理由：本项目默认是 `addRoute("0.0.0.0", 0)` 全局接管（ADR-016），
+黑名单语义与「默认全接管 + 例外」一致，且用户勾选的应用**不会**因漏选而静默直连
+—— 白名单模式下漏选一个浏览器就意味着它完全不走代理，是更危险的失败方向。
+
+- 数据：`PackageManager.queryIntentActivities(MAIN/LAUNCHER)` 取可启动应用，
+  过滤系统应用（`ApplicationInfo.FLAG_SYSTEM`）。
+- ⚠️ Android 11+ 包可见性：需 `QUERY_ALL_PACKAGES` 权限，
+  否则只能查到极少数应用（表现为列表几乎为空）。
+- **持久化**：`SharedPreferences`（存 `Set<String>` 包名）——
+  与项目现有 `ProfileStore` 技术栈一致，不引入 DataStore 依赖。
+- **注入时机**：`FlexVpnService.establish()` 构建 Builder 时读取，
+  One-Tap 启动即生效，无需额外同步逻辑。
+- ⚠️ **必须 try/catch**：包名对应的应用可能已被卸载/停用，
+  `addDisallowedApplication` 会抛 `NameNotFoundException` → 单个失效包名
+  不能让整个 VPN 起不来。
+
+#### 快捷磁贴（TileService）
+
+- `TileService` 独立于 `Activity` 生命周期，需与 One-Tap 状态机同步：
+  通过 `CoreBridge.state` 变化 → `requestListeningState` 通知 Tile 刷新。
+- ⚠️ **磁贴不能自己调`VpnService.prepare`**（那是 Activity 的职责，
+  必须有前台 Activity 上下文弹授权框）。因此点击磁贴的分支是：
+  - 已在连接中 → 直接断开（走现有 `FlexVpnService.stop` + `CoreService.stop`）
+  - 未连接 → 若已授权过则直接连；否则发通知引导用户打开 App 授权
+- 状态同步靠 `TileService.requestListeningState()` + `onStartListening`
+  回调里主动 `qsTile.updateTile()`。
+
 ### ADR-026 — 三通道配置导入与净化器绝对网关（V2.1）
 
 - **状态**：已采纳（V2.1）
@@ -1760,6 +1805,7 @@ V2.0.2 ✅ 三层诊断探针 — 完成  订阅格式/Provider/配置覆盖可�
 V2.0.3 ✅ 订阅 YAML 净化器 — 完成  netlink 禁令与Scoped Storage 路径改写（ADR-024）
 V2.0.4 ✅ TUN 状态强制继承 + 净化器补漏 — 完成  fd 移交即启隧道 / 正则去行锚（ADR-025）
 V2.1 ✅ 导入进度 + 本地文件 + 手写配置 — 完成  三通道净化网关（ADR-026）
+V2.2 ✅ 分应用代理 + 快捷磁贴 — 完成  黑名单分流 / Tile 与 One-Tap 状态同步（ADR-027）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```

@@ -27,6 +27,7 @@ sealed class Destination(val route: String) {
     data object Connections : Destination("connections")
     data object ProxyConsole : Destination("proxy-console")
     data object Rules : Destination("rules")
+    data object SplitTunnel : Destination("split-tunnel")
     data object Settings : Destination("settings")
     data object Logs : Destination("logs")
 }

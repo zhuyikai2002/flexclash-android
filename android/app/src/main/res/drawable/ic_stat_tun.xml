@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  状态栏磁贴图标：单色（系统会按主题着色，必须用 alpha 而非具体颜色）。
+  图形与启动图标同源的网络拓扑，缩小到磁贴尺寸仍可辨识。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <!-- 连线 -->
+    <path
+        android:pathData="M12,7.6 L7.2,10.6 M12,7.6 L16.8,10.6 M12,12.9 L7.2,10.6 M12,12.9 L16.8,10.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.1"
+        android:strokeLineCap="round" />
+    <!-- 中心枢纽 -->
+    <path
+        android:pathData="M12,6.2 m-2.1,0 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M12,6.2 m-0.9,0 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0"
+        android:fillColor="#000000" />
+    <path
+        android:pathData="M12,13.7 m-2.1,0 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M12,13.7 m-0.9,0 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0"
+        android:fillColor="#000000" />
+    <!-- 卫星节点 -->
+    <path
+        android:pathData="M7.2,11.1 m-1.5,0 a1.5,1.5 0 1,0 3.0,0 a1.5,1.5 0 1,0 -3.0,0"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M16.8,11.1 m-1.5,0 a1.5,1.5 0 1,0 3.0,0 a1.5,1.5 0 1,0 -3.0,0"
+        android:fillColor="#FFFFFF" />
+</vector>

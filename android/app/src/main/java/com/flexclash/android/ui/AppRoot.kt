@@ -66,6 +66,7 @@ import com.flexclash.android.ui.screens.ProfileItem
 import com.flexclash.android.ui.screens.ProfilesScreen
 import com.flexclash.android.ui.screens.ProxyConsoleScreen
 import com.flexclash.android.ui.screens.RulesScreen
+import com.flexclash.android.ui.screens.SplitTunnelScreen
 import com.flexclash.android.ui.screens.SettingsScreen
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
@@ -202,12 +203,26 @@ fun AppRoot(
                         )
                     }
 
+                    composable(Destination.SplitTunnel.route) {
+                        SplitTunnelScreen(
+                            hazeState = hazeState,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+
                     composable(Destination.Rules.route) {
                         RulesScreen(hazeState = hazeState, rules = rules)
                     }
 
                     composable(Destination.Settings.route) {
-                        SettingsScreen(hazeState = hazeState, state = state, onForceGC = onForceGC)
+                        SettingsScreen(
+                            hazeState = hazeState,
+                            state = state,
+                            onForceGC = onForceGC,
+                            onOpenSplitTunnel = {
+                                navController.navigate(Destination.SplitTunnel.route)
+                            },
+                        )
                     }
 
                     composable(Destination.Logs.route) {

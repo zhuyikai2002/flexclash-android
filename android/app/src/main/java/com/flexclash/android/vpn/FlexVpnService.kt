@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.flexclash.android.core.CoreBridge
+import com.flexclash.android.core.SplitTunnelStore
 import com.flexclash.android.core.CoreStatus
 import com.flexclash.core.mobile.SocketProtector
 import kotlinx.coroutines.CoroutineScope
@@ -122,6 +123,32 @@ class FlexVpnService : VpnService() {
             // 现改为 fake-ip：198.18.0.2 是 mihomo DNS 的虚拟入口，
             // 查询进隧道后由内核 DNS 模块统一处理，可按规则选择上游。
             .addDnsServer(DNS_SERVER)
+
+        // ── 分应用代理（ADR-027）────────────────────────────────────────
+        // 勾选的应用绕过隧道直连，其余全部走代理（黑名单语义，理由见
+        // [SplitTunnelStore] 的说明）。
+        //
+        // ⚠️ 两个必须 try/catch 的理由：
+        //   ① 应用可能已被卸载/停用 → addDisallowedApplication 抛
+        //      NameNotFoundException，**单个失效包名不能让整个 VPN 起不来**；
+        //   ② 与 addAllowedApplication 混用会抛 IllegalArgumentException ——
+        //      本项目只用黑名单，不存在混用，但保留兜底防止将来改动引入。
+        val bypassed = SplitTunnelStore.excluded.value
+        if (bypassed.isNotEmpty()) {
+            var applied = 0
+            bypassed.forEach { pkg ->
+                runCatching { builder.addDisallowedApplication(pkg) }
+                    .onSuccess { applied++ }
+                    .onFailure {
+                        Log.w(TAG, "skip unavailable package: $pkg (${it.javaClass.simpleName})")
+                    }
+            }
+            Log.i(TAG, "split tunneling: $applied/${bypassed.size} app(s) bypass VPN")
+            CoreBridge.appendHostLog(
+                "INFO",
+                "分应用代理：$applied 个应用绕过隧道",
+            )
+        }
 
         val descriptor = builder.establish()
         if (descriptor == null) {

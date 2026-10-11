@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import com.flexclash.android.core.CoreBridge
 import com.flexclash.android.core.CoreService
 import com.flexclash.android.core.CoreStatus
 import com.flexclash.android.core.ProfileImporter
+import com.flexclash.android.core.SplitTunnelStore
 import com.flexclash.android.core.ProfileStore
 import com.flexclash.android.ui.model.TrafficSnapshot
 import com.flexclash.android.ui.AppRoot
@@ -41,7 +43,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * 磁贴 → Activity 的传参约定（ADR-027）。
+ *
+ * 放在顶层而非 companion：磁贴通过 `MainActivity.VpnConsent.EXTRA` 访问，
+ * 无需持有 Activity 实例。
+ */
+object VpnConsent {
+    /** 磁贴缺少 VPN 授权时携带此 extra。 */
+    const val EXTRA = "flexclash.needs_vpn_consent"
+}
+
 class MainActivity : ComponentActivity() {
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // 从磁贴拉起：提示用户完成授权后点击一键连接
+        if (intent.getBooleanExtra(VpnConsent.EXTRA, false)) {
+            intent.removeExtra(VpnConsent.EXTRA)
+            toast("请点击「一键连接」完成 VPN 授权")
+        }
+    }
+
+    /** 应用启动时载入分应用代理配置（ADR-027）。 */
+    private fun bootstrapSplitTunnel() {
+        SplitTunnelStore.load(applicationContext)
+    }
+
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* 可拒绝，不影响 FGS 运行 */ }
@@ -64,6 +92,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestNotificationPermissionIfNeeded()
+
+        bootstrapSplitTunnel()
 
         setContent {
             FlexClashTheme {
