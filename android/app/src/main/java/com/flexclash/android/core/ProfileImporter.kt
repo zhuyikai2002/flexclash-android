@@ -148,9 +148,28 @@ object ProfileImporter {
         }
         try {
             val code = connection.responseCode
+
+            // ── [Probe] 订阅下载层诊断 ────────────────────────────────────
+            // 目的：识别「机场返回的是 YAML 还是 Base64 节点串」——
+            // 这是订阅节点为空的头号原因，且从 UI 上完全看不出来。
+            probe("HTTP status=$code")
+            probe("Content-Type=${connection.contentType ?: "<null>"}")
+            probe("Content-Length=${connection.contentLength}")
+            probe("final-URL=${redact(connection.url.toString())}")
+            // ────────────────────────────────────────────────────────────
+
             if (code !in 200..299) {
+                // 订阅服务失败时常常把原因写在 body 里，一并抓出来（脱敏后）。
+                runCatching { connection.errorStream?.use { it.readBytes() } }
+                    .getOrNull()
+                    ?.toString(Charsets.ISO_8859_1)
+                    ?.take(200)
+                    ?.let { probe("error-body(200)=${it.replace(Regex("[^\\x20-\\x7e]"), ".")}") }
                 error("HTTP $code")
             }
+
+            // 先把前 200 字节留在内存里做格式判定，再落盘（不额外读一遍文件）
+            val head = StringBuilder()
             var total = 0L
             connection.inputStream.use { input ->
                 dest.outputStream().use { output ->
@@ -161,12 +180,60 @@ object ProfileImporter {
                         total += read
                         if (total > MAX_BYTES) error("订阅超过 ${MAX_BYTES / 1024 / 1024}MB 上限")
                         output.write(buffer, 0, read)
+                        if (head.length < 200) {
+                            head.append(String(buffer, 0, read, Charsets.UTF_8))
+                        }
                     }
                 }
             }
+            probePayload(head.toString())
             return total
         } finally {
             connection.disconnect()
+        }
+    }
+
+    // ── [Probe] 诊断探针 ────────────────────────────────────────────────
+    // 统一前缀 `[Probe]`，用户直接 `adb logcat | grep Probe` 即可捞全。
+
+    private fun probe(msg: String) {
+        Log.i(TAG, "[Probe] $msg")
+    }
+
+    /**
+     * 打印并判定下载内容的格式。
+     *
+     * 判定要点（用户拿到日志即可自行判断）：
+     * - 以 `proxies:` / `proxy-groups:` / `proxy-providers:` 开头 → 标准 Clash YAML
+     * - 以 `ey` 开头且整体是 Base64 → **机场返回的是 Base64 节点串，未解码**
+     * - 以 `vmess://` / `ss://` / `trojan://` 开头 → 单节点链接列表
+     */
+    private fun probePayload(head: String) {
+        val sample = head.take(200)
+        // 非 ASCII 字符替换成 '.'，避免日志被控制字符污染
+        val safe = sample.replace(Regex("[^\\x20-\\x7e\\n\\r\\t]"), ".")
+        probe("payload(200)=$safe")
+
+        val hasProxies = sample.contains("proxies:")
+        val hasGroups = sample.contains("proxy-groups:")
+        val hasProviders = sample.contains("proxy-providers:")
+        val isBase64 = sample.trimStart().startsWith("ey")
+        val looksYaml = sample.trimStart().startsWith("mixed-port") ||
+            sample.trimStart().startsWith("port:") ||
+            hasProxies || hasGroups || hasProviders
+
+        probe(
+            "flags: proxies=$hasProxies groups=$hasGroups " +
+                "providers=$hasProviders base64=$isBase64 looksYaml=$looksYaml",
+        )
+        when {
+            isBase64 -> probe(
+                "VERDICT=★ 订阅返回的是 Base64 编码串，未解码 —— " +
+                    "内核无法解析，需在宿主侧先解码为 YAML",
+            )
+            !looksYaml -> probe("VERDICT=★ 既非 YAML 也非 Base64，内容格式异常")
+            hasProviders -> probe("VERDICT=依赖 proxy-providers，节点需从 /providers/proxies 拉取")
+            else -> probe("VERDICT=标准 Clash YAML")
         }
     }
 

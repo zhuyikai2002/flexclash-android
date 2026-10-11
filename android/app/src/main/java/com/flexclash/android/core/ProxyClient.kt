@@ -132,23 +132,52 @@ class ProxyClient(
      * 失败不致命 —— 没有 provider 的配置（本地 YAML）依然可用 `/proxies` 正常渲染。
      */
     private fun fetchProviderNodes(): JSONObject = runCatching {
-        val body = get("$BASE/providers/proxies") ?: return@runCatching JSONObject()
-        val providers = JSONObject(body).optJSONObject("providers") ?: return@runCatching JSONObject()
+        val body = get("$BASE/providers/proxies")
+        if (body == null) {
+            // ── [Probe] Provider 监控 ──────────────────────────────────
+            // 机场订阅几乎必然依赖 proxy-providers。若这里拿不到，
+            // 策略树就是空的（V2.0.2 用户反馈的现象）。
+            Log.w(TAG, "[Probe] /providers/proxies 为空/失败 —— " +
+                "若订阅依赖 proxy-providers，节点列表将为空")
+            return@runCatching JSONObject()
+        }
+        val providers = JSONObject(body).optJSONObject("providers")
+        if (providers == null) {
+            Log.w(TAG, "[Probe] /providers/proxies 无 providers 字段")
+            return@runCatching JSONObject()
+        }
         val merged = JSONObject()
         val names = providers.keys()
         while (names.hasNext()) {
             val key = names.next()
             val obj = providers.optJSONObject(key) ?: continue
-            val arr = obj.optJSONArray("proxies") ?: continue
-            for (i in 0 until arr.length()) {
+            val arr = obj.optJSONArray("proxies")
+            val count = arr?.length() ?: 0
+            // 每个 provider 的加载状态（updatedAt 为空通常意味着从未成功拉取）
+            Log.i(
+                TAG,
+                "[Probe] provider '$key' type=${obj.optString("type", "?")} " +
+                    "nodes=$count vehicle=${obj.optString("vehicle", "?")} " +
+                    "updatedAt=${obj.optString("updatedAt", "<never>")}",
+            )
+            if (count == 0) {
+                Log.w(
+                    TAG,
+                    "[Probe] ★ provider '$key' 节点数为 0 —— " +
+                        "通常是机场订阅 URL 在 provider 内再次拉取失败（鉴权/超时/被墙）",
+                )
+                continue
+            }
+            for (i in 0 until arr!!.length()) {
                 val node = arr.optJSONObject(i) ?: continue
                 val name = node.optString("name").takeIf { it.isNotBlank() } ?: continue
                 merged.put(name, node)
             }
         }
+        Log.i(TAG, "[Probe] providers 总数=${namesLength(providers)} 合并节点=${merged.length()}")
         merged
     }.getOrElse { error ->
-        Log.w(TAG, "parse /providers/proxies failed: ${error.message}")
+        Log.w(TAG, "[Probe] /providers/proxies 解析异常: ${error.message}")
         JSONObject()
     }
 
@@ -195,6 +224,31 @@ class ProxyClient(
                     type = type,
                     nodes = nodes,
                     now = obj.optString("now").takeIf { it.isNotBlank() },
+                )
+            }
+            // ── [Probe] 策略树构成诊断 ──────────────────────────────
+            // 告诉用户「到底解析出了什么」，而不是只说「没有节点」。
+            val totalNodes = groups.sumOf { it.nodes.size }
+            val direct = proxies.optJSONObject("DIRECT")
+            val reject = proxies.optJSONObject("REJECT")
+            Log.i(
+                TAG,
+                "[Probe] proxies 总条目=${namesLength(proxies)} 识别为组=${groups.size} " +
+                    "组内节点合计=$totalNodes DIRECT=${direct != null} REJECT=${reject != null}",
+            )
+            groups.forEach { g ->
+                Log.i(
+                    TAG,
+                    "[Probe]   组 '${g.name}' type=${g.type} nodes=${g.nodes.size} " +
+                        "now=${g.now ?: "<none>"} " +
+                        "样例节点=${g.nodes.take(3).joinToString(", ") { "${it.name}(${it.type})" }}",
+                )
+            }
+            if (totalNodes <= 2) {
+                Log.w(
+                    TAG,
+                    "[Probe] ★ 组内节点几乎为 0 —— 说明订阅未生效或节点都在 " +
+                        "proxy-providers 里（provider 未拉到）",
                 )
             }
             // GLOBAL 含全部组，放最前面更像"总览"
@@ -402,6 +456,13 @@ class ProxyClient(
      */
     private fun encode(value: String): String =
         java.net.URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+
+    private fun namesLength(obj: JSONObject): Int {
+        var n = 0
+        val k = obj.keys()
+        while (k.hasNext()) { k.next(); n++ }
+        return n
+    }
 
     private companion object {
         const val TAG = "ProxyClient"

@@ -310,6 +310,12 @@ private const val CONFIG_PROXY = "config.yaml"
                 } else {
                     ensureConfig(context, homeDir, configName)
                 }
+                // ── [Probe] 配置覆盖诊断 ──────────────────────────────────
+                // 机场订阅常自带 dns / tun 块，可能覆盖 V2.0.1 的 fake-ip 兜底
+                // （Builder 固定 addDnsServer("198.18.0.2")，若内核 DNS 没起
+                // 或 fake-ip 没开，198.18.0.2 无人应答 → 全设备解析失败 = 断网）。
+                probeConfig(configPath, tunFd > 0)
+                // ──────────────────────────────────────────────────────────
 
                 if (wantVpn) {
                     Mobile.startWithTun(homeDir, configPath, tunFd)
@@ -392,6 +398,108 @@ private const val CONFIG_PROXY = "config.yaml"
             target.outputStream().use { output -> input.copyTo(output) }
         }
         return target.absolutePath
+    }
+
+    /**
+     * [Probe] 打印即将喂给内核的配置里 dns / tun 的实际状态。
+     *
+     * 只读文本、不解析 YAML（避免引入依赖），用行级扫描判断关键字段是否存在。
+     * 目的是让用户在**一次 logcat** 里就能回答：
+     * 「内核到底有没有开启 fake-ip？dns-hijack 有没有被订阅覆盖掉？」
+     */
+    private fun probeConfig(configPath: String, vpnMode: Boolean) {
+        runCatching {
+            val file = File(configPath)
+            if (!file.exists()) {
+                Log.w("Probe", "配置文件不存在: $configPath")
+                return
+            }
+            val lines = file.readText().lines()
+
+            // ★ 按**块**定位而不是全文件搜索：机场订阅里 enable:/stack: 可能
+            //   在 tun、dns、多个 proxy 里反复出现，全局 firstOrNull 必然取错
+            //   （实测曾输出 dns.enable=null 与 "enable=enable: true"）。
+            fun block(name: String): List<String>? {
+                val startIdx = lines.indexOfFirst { it.trimEnd() == "$name:" }
+                if (startIdx < 0) return null
+                val out = mutableListOf<String>()
+                for (i in startIdx + 1 until lines.size) {
+                    val raw = lines[i]
+                    // 顶层键（无缩进）或注释行即块结束
+                    if (raw.isNotBlank() && !raw.trimStart().startsWith("#") &&
+                        !raw.startsWith(" ") && !raw.startsWith("\t")
+                    ) break
+                    out += raw
+                }
+                return out
+            }
+
+            fun blockValue(b: List<String>?, key: String): String? = b
+                ?.firstOrNull { it.trimStart().startsWith("$key:") }
+                ?.substringAfter(":")
+                ?.trim()
+                ?.trim('"')
+                ?.trim('\'')
+
+            val dns = block("dns")
+            val tun = block("tun")
+
+            val dnsEnable = blockValue(dns, "enable")
+            val enhanced = blockValue(dns, "enhanced-mode")
+            val fakeRange = blockValue(dns, "fake-ip-range")
+            val dnsListen = blockValue(dns, "listen")
+            val nsCount = dns?.count {
+                val t = it.trim()
+                t.startsWith("- https://") || t.startsWith("- 223.") ||
+                    t.startsWith("- 119.") || t.startsWith("- 8.") || t.startsWith("- tls")
+            } ?: 0
+
+            val tunEnable = blockValue(tun, "enable")
+            val tunStack = blockValue(tun, "stack")
+            val hijackText = tun?.filter { it.contains("any:") || it.contains("dns-hijack") }
+                ?.joinToString(",") { it.trim() }?.trim()
+
+            Log.i(
+                "Probe",
+                "config=${file.name} size=${file.length()} vpnMode=$vpnMode " +
+                    "dns.enable=$dnsEnable enhanced-mode=$enhanced " +
+                    "dns.listen=$dnsListen fake-ip-range=$fakeRange upstream≈$nsCount",
+            )
+            Log.i(
+                "Probe",
+                "tun.enable=$tunEnable stack=$tunStack dns-hijack=[$hijackText]",
+            )
+
+            // ── 断网关键告警（仅 VPN 模式有意义）──────────────────────
+            if (vpnMode) {
+                val problems = mutableListOf<String>()
+                if (dns == null) problems += "订阅完全没有 dns 块（将回退 mihomo 默认：DNS 关闭）"
+                if (dnsEnable == "false") problems += "dns.enable=false：内核 DNS 不启动，但 Builder 仍指向 198.18.0.2 → 解析必然失败"
+                if (enhanced == null) problems += "缺 enhanced-mode：未启用 fake-ip"
+                if (fakeRange != null && !fakeRange.startsWith("198.18.")) problems += "fake-ip-range=$fakeRange 不含 198.18.0.2 → Builder 的 DNS 落在网段外"
+                if (hijackText == null || !hijackText.contains("any:")) problems += "dns-hijack 未含 any:53：查询会绕过 fake-ip"
+                if (tunEnable == "false") problems += "tun.enable=false"
+
+                if (problems.isEmpty()) {
+                    Log.i("Probe", "DNS/隧道配置自洽：fake-ip 已启用且 198.18.0.2 在网段内、DNS 劫持已开")
+                } else {
+                    problems.forEach { Log.w("Probe", "★ $it") }
+                }
+            }
+
+            // ── 出站相关 ──────────────────────────────────────────────
+            val mode = lines.firstOrNull { it.trimStart().startsWith("mode:") }
+                ?.substringAfter(":")?.trim()
+            val rulesCount = lines.count { it.contains("MATCH,") || it.trimStart().startsWith("- DOMAIN") ||
+                it.contains("FINAL,") }
+            val providersBlock = block("proxy-providers")
+            Log.i(
+                "Probe",
+                "mode=$mode MATCH/FINAL规则数=$rulesCount " +
+                    "proxy-providers=${providersBlock?.size ?: 0}行 " +
+                    "顶层 proxies=${block("proxies")?.size ?: 0}行",
+            )
+        }.onFailure { Log.w("Probe", "配置探针失败: ${it.message}") }
     }
 
     private fun fail(reason: String) {
