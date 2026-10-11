@@ -1266,6 +1266,56 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-025 — TUN 状态强制继承与净化器漏网修复（V2.0.4）
+
+- **状态**：已采纳（V2.0.4 热修复）
+- **触发**：实机探针抓到断网直接证据 ——
+  `tun.enable=false` + 内核日志 `no live tun; forcing tun.enable=false`，
+  浏览器抛 `UnknownHostException`（DNS 黑洞）；同时
+  `mkdir /sdcard/.config: permission denied` 海量刷屏，rule-provider 全线失败。
+
+#### 根因一：fd 移交了，但 `Enable` 没被置起（核心态黑洞）
+
+`core/mobile.go:start()` 的原实现：
+
+```go
+if tunFd > 0 {
+    cfg.General.Tun.FileDescriptor = tunFd   // ★ 只搬了 fd
+}
+executor.ApplyConfig(cfg, true)             // updateTun 看到 Enable=false → 不建隧道
+```
+
+**注释写的是「配置中需已声明 tun.enable: true」——这是个未经校验的假设。**
+机场订阅普遍写 `tun: {enable: false, ...}`（作者本意是让普通用户别开 TUN），
+于是：
+1. 宿主把真实 fd 交给内核 → fd 有效；
+2. 但 `cfg.General.Tun.Enable` 仍是 `false` → `updateTun` **不创建 TUN listener**；
+3. 隧道形同虚设，而 `addRoute("0.0.0.0", 0)` 已让系统把**全部流量交给 tun0**；
+4. → tun0 黑洞 → DNS 与连接全部失败。
+
+**决策：`tunFd > 0` 本身就是「宿主已建立隧道」的权威事实，必须强制 `Enable = true`。**
+不再依赖订阅里是否声明 —— 那是**不可信输入**。
+
+#### 根因二：`Reload` 的继承判据过窄
+
+`Reload` 的继承条件是 `gen.Tun.FileDescriptor > 0`。经`Stop()`
+的「空配置降级法」后该字段归零，此后的 `Reload` 会走 else 分支强制
+`tun.enable=false`—— 在用户已重连 VPN 的时序里就可能命中。
+
+**决策**：继承判据与 fd 解耦——只要宿主当前持有 fd（`MobileHeldFD()`），
+或内核运行态 fd > 0，任一成立即强制 `Enable = true` 并整体继承 `gen.Tun`。
+
+#### 根因三：净化器对流式写法与部分键名漏网
+
+V2.0.3 的正则以**行首**锚定（`^([ \t]*(?:-[ \t]+)?path…)`），
+因此以下写法**全部漏网**：
+- YAML 流式map：`- {name: xxx, path: /sdcard/rules/a.yaml}`
+- `proxy-providers` 之外的路径键：`override: {path: …}`、`payload` 等
+
+**决策**：改为「键名 + 冒号 + 空白」**不锚定行首**（`(?<![\w-])key\s*:`），
+仍以键名上下文保证不误伤节点名；并把 `EXTERNAL_PREFIXES` 补全
+`/storage/self/primary`、`/sdcard/`（含尾斜杠变体）与不带前导斜杠的 `.config` 相对写法。
+
 ### ADR-024 — 订阅 YAML 配置净化器（V2.0.3）
 
 - **状态**：已采纳（V2.0.3 热修复）
@@ -1656,6 +1706,7 @@ V2.0 ✅ One-Tap + 二层策略树 + 规则面板 — 完成  一键连接 / 真
 V2.0.1 ✅ VPN 拆除时序 + fake-ip DNS — 完成  停止失效/断网根因修复（ADR-023）
 V2.0.2 ✅ 三层诊断探针 — 完成  订阅格式/Provider/配置覆盖可观测
 V2.0.3 ✅ 订阅 YAML 净化器 — 完成  netlink 禁令与Scoped Storage 路径改写（ADR-024）
+V2.0.4 ✅ TUN 状态强制继承 + 净化器补漏 — 完成  fd 移交即启隧道 / 正则去行锚（ADR-025）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```

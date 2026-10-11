@@ -3,6 +3,7 @@ package com.flexclash.android.vpn
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
+import com.flexclash.core.mobile.Mobile
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
@@ -162,6 +163,18 @@ class FlexVpnService : VpnService() {
 
         goFd = fd
 
+        // ★★ V2.0.4（ADR-025）：向内核登记「宿主持有 fd」。
+        //
+        // 内核侧 Reload 靠这个判据判断隧道是否存在（ADR-025根因二）：
+        // Stop() 的空配置降级会让内核态 fd 归零，若只看内核 fd，
+        // 宿主明明持有隧道也会被判定为「无隧道」→ 强制 tun.enable=false
+        // → 全设备流量进tun0 黑洞。
+        //
+        // 必须**在 StartWithTun 之前**登记：任何先于内核启动到达的 Reload
+        // 都应看到真实状态。
+        runCatching { Mobile.setHeldFD(fd) }
+            .onFailure { Log.w(TAG, "setHeldFD failed: ${it.message}") }
+
         // 防回环：必须在 StartWithTun 之前注入，否则内核出站 socket 不被 protect。
         CoreBridge.attachVpnProtector(protector)
 
@@ -246,6 +259,10 @@ class FlexVpnService : VpnService() {
 
     /** 关闭 `establish()` 返回的原始描述符。 */
     private fun closeTunnel() {
+        // ★★ V2.0.4（ADR-025）：隧道拆除后必须清空内核侧的「宿主持有 fd」，
+        // 否则后续 Reload 会误判为「隧道仍在」而强行继承一个已失效的配置。
+        runCatching { Mobile.setHeldFD(0) }
+            .onFailure { Log.w(TAG, "clearHeldFD failed: ${it.message}") }
         runCatching { tunnel?.close() }
             .onFailure { Log.w(TAG, "close tunnel failed: ${it.message}") }
         tunnel = null

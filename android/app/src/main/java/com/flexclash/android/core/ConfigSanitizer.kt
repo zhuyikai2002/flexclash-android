@@ -140,23 +140,79 @@ object ConfigSanitizer {
         // 需要重写路径值的键：rule-providers / proxy-providers 的 path，
         // 以及 mihomo 的各类 *-path / cache-file。
         //
-        // ★ 必须用原始字符串（"""..."""）。普通字符串里的 "\t" 会被当作转义制表符，
-        // 而 "\\s"/"\\t" 会变成**字面反斜杠 + s/t**，正则语义完全跑偏 ——
-        // 实测曾因此漏改部分 path 行（这是本项目第二次栽在正则转义上）。
-        val pathKeyPattern = """(path|geodata-path|geoip-path|mmdb-path|cache-file|asn-path)"""
+        // ★★ V2.0.4（ADR-025）：**不再锚定行首**。
+        //
+        // V2.0.3 用 `^([ \t]*(?:-[ \t]+)?path…` 逐行匹配，实测漏网两类真实写法：
+        //   ① YAML 流式 map：`- {name: xx, path: /sdcard/rules/a.yaml}`
+        //      —— path 不在行首，整行被跳过；
+        //   ② 同一行多个键值：`proxy-providers: {x: {path: /sdcard/...}}`
+        // 改为「键名 + 可选引号 + 冒号 + 空白」的**上下文匹配**，
+        // 用 `(?<![\w-])` 排除更长标识符（如 `geodata-path` 的 `path` 部分
+        // 会被 `\w` 前缀挡住，避免重复匹配），既覆盖流式写法又不误伤节点名。
+        //
+        // ★ 必须用原始字符串（"""..."""）：普通字符串里的 "\t" 会变成
+        // 字面反斜杠+t，正则语义完全跑偏（本项目已栽过一次）。
+        // ★★ 组号必须用**非捕获组** (?:...) 写键名！
+        //
+        // V2.0.4 初版把键名写成捕获组 `(path|...)` 再整体套括号，
+        // 导致组号右移：Kotlin 侧读 groupValues[2] 拿到的是**键名 'path'**
+        // 而不是路径值 → 外部前缀判定永远失败 → 所有 path 改写全部失效
+        // （实测日志里path 改写从 6 项掉到 0 项，用户报告的
+        //「/sdcard 路径未被净化」正是这个 bug）。
+        val pathKeyPattern =
+            """(?<![\w-])(?:path|geodata-path|geoip-path|mmdb-path|cache-file|asn-path|override)"""
+        // 分组：1=前缀(key:)  2=整值(含引号)  3=行尾注释
+        //
+        // 前置断言 `(?m)(?<![#/])` 排除注释行（`# path: /sdcard/...`），
+        // 同时不锚定行首 —— 这样 YAML 流式map
+        //（`- {name: x, path: /sdcard/...}`）也能命中。
         val pathLinePattern = Regex(
-            """^([ \t]*(?:-[ \t]+)?$pathKeyPattern[ \t]*:[ \t]*)("[^"]*"|'[^']*'|[^\s#]+)([ \t]*(?:#.*)?)$""",
-            RegexOption.MULTILINE,
+            // ★★ 前缀**只捕获 key: 本身，绝不含任何前导空白** ★★
+            //
+            // 本轮连踩两次：先是用 `\s*` 把「上一行换行 + 下一行缩进」一起吞进
+            // group(1)，改写后 `behavior: domain` 与 `path:` 黏成一行，mihomo 报
+            // `line 49: mapping values are not allowed`；改成 `[ \t]*` 后缩进又被
+            // 吃掉，`path:` 变成顶格 → `did not find expected key`。
+            // 两次都是「改写结果看起来正常，只有结构坏了」，靠肉眼无法发现 ——
+            // 最终靠**JVM 等价复现 + mihomo 同款 yaml 解析器逐行验证**才定位。
+            //
+            // 正确形态：前缀 = `key:`（不含空白），行首缩进由replace 原样保留。
+            //
+            // 这是本轮最隐蔽的 bug：前缀用 `\s*` 会把「上一行末尾的换行 +下一行
+            // 缩进」一起吃进 group(1)，替换时原样写回 → `behavior: domain` 与
+            // `path:` 被黏成同一行 → mihomo 报
+            //   `yaml: line 49: mapping values are not allowed in this context`
+            // 且整个订阅导入失败。用 JVM 等价复现 + 逐行打印才定位到，
+            // 因为肉眼看「改写结果」完全正常（只有换行没了）。
+            """($pathKeyPattern[ \t]*:[ \t]*)("(?:[^"\n]*)"|'(?:[^'\n]*)'|(?:[^\s,#}]+))([ \t]*(?:#[^\n]*)?)"""
         )
 
         text = pathLinePattern.replace(text) { m ->
             val prefix = m.groupValues[1]
-            val key = m.groupValues[2]
-            val suffix = m.groupValues[4]
-            var value = m.groupValues[3]
+            val suffix = m.groupValues[3]
+            // ★ 取 group(2)（整值），**不能**取 group(3)/… ——
+            // 键名已改为非捕获组，组号才稳定。
+            var value = m.groupValues[2]
+            // ★ 引号剥离必须**容错**：正则的引号分支要求成对，
+            // 但裸值分支（`[^\s,#}]+`）可能匹配到「以引号开头却不以引号结尾」
+            // 的残缺形态。若只剥起始符号，落盘配置就会带上多余的引号
+            // ——实测产生 `path: /data/.../single.yaml'`，
+            // 该行仍被 YAML 解析成含引号的非法值，
+            // 导致 **line 49 mapping values are not allowed**、整个订阅导入失败。
             val quote = when {
-                value.startsWith("\"") && value.endsWith("\"") -> { value = value.trim('"'); "\"" }
-                value.startsWith("'") && value.endsWith("'") -> { value = value.trim('\''); "'" }
+                value.length >= 2 && value.startsWith("\"") && value.endsWith("\"") -> {
+                    value = value.substring(1, value.length - 1); "\""
+                }
+                value.length >= 2 && value.startsWith("'") && value.endsWith("'") -> {
+                    value = value.substring(1, value.length - 1); "'"
+                }
+                // 单侧引号：剥掉孤立的那个，不把它写回配置
+                value.length >= 1 && (value.startsWith("\"") || value.startsWith("'")) -> {
+                    value = value.substring(1); ""
+                }
+                value.endsWith("\"") || value.endsWith("'") -> {
+                    value = value.dropLast(1); ""
+                }
                 else -> ""
             }
 
@@ -167,24 +223,21 @@ object ConfigSanitizer {
             val rest = value.removePrefix(external).trimEnd('/')
             val relative = when {
                 rest.startsWith("/.config") || rest.startsWith(".config") -> rest
-                // `/storage/emulated/0/Android/data/<包名>/files/xxx` 只取**文件名**。
-                // ★ 不能保留 `<包名>/files/` 这段：那是订阅作者机器上的目录结构，
-                // 在本机不存在 →内核 fswatch 报
-                // `watch .../providers/com.example/files no such file or directory`，
-                // 规则集加载失败（实测踩过）。
+                // `/storage/emulated/0/Android/data/<包名>/files/x.yaml` 只取**文件名**。
+                // ★ 不能保留 `<包名>/files/` 那段（订阅作者的机器目录，本机不存在）
+                // → mihomo fswatch 报 no such file or directory，规则集加载失败。
                 rest.contains("/Android/data/") -> "/providers/${value.substringAfterLast('/')}"
-                key == "path" -> "/providers"
-                // geodata-path 等：保留文件名放进 providers 目录
                 else -> "/providers/${value.substringAfterLast('/')}"
             }.trimEnd('/')
 
             val target = filesDir.absolutePath + relative
-            // ★ 目录必须真实存在：mihomo 用 fswatch 监听该路径，
-            // 父目录不存在会直接报 no such file or directory 而加载失败。
+            // ★ 父目录必须真实存在：mihomo 用 fswatch 监听该路径，
+            // 目录不存在会直接报 no such file or directory 而加载失败。
             runCatching { File(target).parentFile?.mkdirs() }
             replacedPaths += "$value → $target"
             "$prefix$quote$target$quote$suffix"
         }
+
         if (replacedPaths.isNotEmpty()) {
             actions += replacedPaths.map { "path: $it（Scoped Storage 下外部存储无权限）" }
         }

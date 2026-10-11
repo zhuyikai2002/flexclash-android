@@ -25,7 +25,37 @@ var (
 	// 而 config 文件路径每次 Start 都通过 executor.ParseWithPath 显式传入，
 	// 因此「仅设置一次」不影响配置文件切换的正确性。
 	homeOnce sync.Once
+
+	// heldFD 记录宿主（FlexVpnService）当前持有的 tun 文件描述符。
+	//
+	// 为什么需要它（ADR-025）：内核运行态的 gen.Tun.FileDescriptor 会在
+	// Stop() 的「空配置降级法」后归零，但**宿主侧的隧道可能仍然存在**。
+	// 此时若仅凭内核 fd 判断「有没有隧道」，Reload 就会走
+	// `tun.enable = false` 分支，把正在服务的隧道关掉 —— 实机表现为
+	// 全设备断网（tun0 仍在路由表里却无人转发）。
+	//
+	// 生命周期：由宿主在建立隧道后 SetHeldFD(fd)、拆除后 SetHeldFD(0)。
+	// 用 int32 而非 int 以匹配 gomobile 绑定（gomobile 只支持 int32）。
+	heldFD int32
 )
+
+// SetHeldFD 告知内核宿主当前持有的 tun fd；传 0 表示隧道已拆除。
+//
+// 必须在 StartWithTun 之前调用，这样 Reload 期间也能拿到真实状态。
+// 幂等：重复设置同值无副作用。
+func SetHeldFD(fd int32) {
+	heldFD = fd
+	if fd > 0 {
+		log.Infoln("[flexclash] host-held tun fd registered: %d", fd)
+	} else {
+		log.Infoln("[flexclash] host-held tun fd cleared")
+	}
+}
+
+// HeldFD 返回宿主当前持有的 tun fd；0 表示宿主未持有。
+func HeldFD() int {
+	return int(heldFD)
+}
 
 // Start 初始化并启动 / 热重载 Mihomo 内核。
 //
@@ -75,9 +105,28 @@ func start(homeDir string, configPath string, tunFd int) error {
 	}
 
 	if tunFd > 0 {
-		// 注入 VpnService 建立的 fd；配置中需已声明 tun.enable: true。
+		// 注入 VpnService 建立的 fd。
+		//
+		// ★★ V2.0.4（ADR-025）：必须**同时强制 Enable = true**。
+		//
+		// 原实现在这里只搬 fd，并把「配置中需已声明 tun.enable: true」
+		// 当成前提 —— 但订阅是**不可信输入**，机场配置普遍写
+		// `tun: {enable: false, ...}`（作者本意是让普通用户别开 TUN）。
+		// 于是：fd 有效但 Enable 为 false → updateTun 不创建 TUN listener
+		// → 隧道形同虚设；而宿主 Builder 的 addRoute("0.0.0.0", 0)
+		// 已经把系统全部流量交给 tun0 → **tun0 黑洞，DNS 与连接全灭**。
+		//
+		// 实机症状：日志 `no live tun; forcing tun.enable=false`，
+		// 浏览器抛 UnknownHostException。
+		//
+		// 判据依据：宿主能拿到 fd 这件事本身，就证明 VpnService 已建立隧道。
+		// 内核没有理由拒绝 —— 路由与 DNS 劫持均由 Builder 负责（ADR-008/023），
+		// 内核侧不需要 auto-route。
 		cfg.General.Tun.FileDescriptor = tunFd
-		log.Infoln("[flexclash] tun file descriptor injected: %d", tunFd)
+		cfg.General.Tun.Enable = true
+		// 与宿主侧保持一致：宿主持有 fd == 隧道存在。
+		heldFD = int32(tunFd)
+		log.Infoln("[flexclash] tun file descriptor injected: %d (enable forced true)", tunFd)
 	}
 
 	// force = true：强制按配置重建全部入站监听器。
@@ -100,6 +149,11 @@ func Stop() (err error) {
 
 	coreMu.Lock()
 	defer coreMu.Unlock()
+
+	// ★ 必须清空：宿主持有 fd 的语义是「隧道存在」，
+	// Stop 后隧道已拆除，若不清空会让后续 Reload 误判并强行继承一个
+	// 已失效的隧道配置（ADR-025）。
+	heldFD = 0
 
 	cfg, perr := config.Parse([]byte(emptyConfigYAML))
 	if perr != nil {
@@ -170,7 +224,17 @@ func Reload(configPath string) (err error) {
 	// 而订阅 YAML 通常不含 tun 段 —— 直接应用会让 updateTun 走 ReCreateTun(disable)，
 	// 把正在服务的隧道关掉，与"无缝热切"的目标直接矛盾。
 	// 这里把运行态的 fd 与 enable 原样搬到新配置，使 updateTun 重建出等价的隧道。
-	if gen := executor.GetGeneral(); gen != nil && gen.Tun.FileDescriptor > 0 {
+	// ★★ V2.0.4（ADR-025）：判据从「内核运行态 fd」扩展为
+	// 「内核 fd **或** 宿主持有 fd」，两者任一成立即视为隧道存在。
+	//
+	// 原判据 gen.Tun.FileDescriptor > 0 在 Stop() 的空配置降级后会归零。
+	// 而用户的实际时序是：Stop → 立刻 One-Tap 重连 → 此时若订阅里写
+	// `tun: {enable: false}`，Reload 就会走 else 分支强制 Enable=false，
+	// 紧随其后的 StartWithTun 若命中幂等跳过，就再没人把 Enable 拉起来
+	// → 全程黑洞。宿主持有 fd 是更强的证据（隧道确实存在），
+	// 必须参与判据，否则会出现「明明有隧道却按无隧道处理」。
+	gen := executor.GetGeneral()
+	if gen != nil && (gen.Tun.FileDescriptor > 0 || HeldFD() > 0) {
 		// ★ 必须**整体**继承 TUN 配置，而不是只搬 FileDescriptor。
 		//
 		// 原因：LC.Tun 有 Equal() 比较（listener/config/tun.go:106 会逐字段比对），
@@ -181,6 +245,10 @@ func Reload(configPath string) (err error) {
 		// 整体赋值使 Equal() 为真，updateTun 不再重建，隧道与出站均无感。
 		tun := gen.Tun
 		tun.Enable = true
+		if tun.FileDescriptor <= 0 {
+			// 内核态 fd 已失效但宿主仍持有 —— 复用宿主 fd 重新拉起隧道。
+			tun.FileDescriptor = HeldFD()
+		}
 		cfg.General.Tun = tun
 		log.Infoln("[flexclash] tun config inherited (fd %d, stack %s) across reload",
 			gen.Tun.FileDescriptor, gen.Tun.Stack)
