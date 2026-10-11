@@ -78,7 +78,7 @@ object ProfileImporter {
         Log.i(TAG, "downloading subscription from $safeUrl")
 
         // ── 1. 下载到临时文件 ──────────────────────────────────────────
-        val downloaded = runCatching { download(url, tmp) }.getOrElse { error ->
+        val downloaded = runCatching { download(context, url, tmp) }.getOrElse { error ->
             tmp.delete()
             Log.w(TAG, "download failed from $safeUrl: ${error.message}")
             return Outcome.Failure("下载失败：${error.message ?: "网络错误"}")
@@ -118,6 +118,7 @@ object ProfileImporter {
             fileName = target.name,
             updatedAtMillis = System.currentTimeMillis(),
         )
+        probe("落盘完成：$downloaded bytes（已净化，ADR-024）")
         Log.i(TAG, "subscription imported: ${record.name} ($downloaded bytes)")
         return Outcome.Success(record)
     }
@@ -136,7 +137,7 @@ object ProfileImporter {
         }
     }
 
-    private fun download(url: String, dest: File): Long {
+    private fun download(context: Context, url: String, dest: File): Long {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -168,26 +169,34 @@ object ProfileImporter {
                 error("HTTP $code")
             }
 
-            // 先把前 200 字节留在内存里做格式判定，再落盘（不额外读一遍文件）
-            val head = StringBuilder()
-            var total = 0L
-            connection.inputStream.use { input ->
-                dest.outputStream().use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        total += read
-                        if (total > MAX_BYTES) error("订阅超过 ${MAX_BYTES / 1024 / 1024}MB 上限")
-                        output.write(buffer, 0, read)
-                        if (head.length < 200) {
-                            head.append(String(buffer, 0, read, Charsets.UTF_8))
-                        }
-                    }
+            // ★ V2.0.3（ADR-024）：先读入内存，净化后再落盘。
+            //
+            // 净化必须发生在「写盘之前」——落盘的文件就是内核随后 ParseWithPath
+            // 的唯一输入，若先落盘再改写，中途失败会留下未净化的危险配置。
+            // 订阅体积上限 8MB，全量驻留内存完全可接受。
+            val raw = connection.inputStream.use { input ->
+                val buffer = ByteArray(16 * 1024)
+                val out = java.io.ByteArrayOutputStream(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_BYTES) error("订阅超过 ${MAX_BYTES / 1024 / 1024}MB 上限")
+                    out.write(buffer, 0, read)
                 }
+                out.toByteArray()
             }
-            probePayload(head.toString())
-            return total
+
+            val head = String(raw, 0, minOf(raw.size, 200), Charsets.UTF_8)
+            probePayload(head)
+
+            // ── [Probe]/净化：Android 兼容性改写（netlink + Scoped Storage）──
+            val rawText = String(raw, Charsets.UTF_8)
+            val sanitized = ConfigSanitizer.sanitize(rawText, context.filesDir)
+
+            dest.outputStream().use { it.write(sanitized.text.toByteArray(Charsets.UTF_8)) }
+            return sanitized.sanitizedBytes.toLong()
         } finally {
             connection.disconnect()
         }

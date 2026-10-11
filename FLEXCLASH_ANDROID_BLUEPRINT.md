@@ -1266,6 +1266,56 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-024 — 订阅 YAML 配置净化器（V2.0.3）
+
+- **状态**：已采纳（V2.0.3 热修复）
+- **背景**：真实机场订阅在 Android 上**必然**触发两类系统级失败。
+  探针日志已确认订阅是标准 YAML（非 Base64），故问题出在**内容兼容性**而非格式。
+
+#### 失败一：Netlink 被禁（导致内核启动与出站路由崩溃）
+
+mihomo 默认值（`config/config.go:549-550`）：
+
+```go
+AutoRoute:            true,
+AutoDetectInterface:  true,
+```
+
+只要订阅里写了 `tun:` 段（几乎所有机场都会写），这两个 `true` 就会带上。
+Android 上 `auto-route` 需要往系统路由表注入 netlink 规则，而 Google 已在
+`/proc/net/route` 与 netlink socket 上封禁非系统应用 → 报
+`netlink socket in Android is banned by Google`，`auto-detect-interface`
+则会把出站绑到 tun0 自身造成回环。
+
+★ **为什么宿主的兜底配置救不了场**：`core/mobile.go:start()` 走的是
+`executor.ParseWithPath(configPath)` → `ApplyConfig(cfg, true)`，
+**订阅文件的 tun 段会完整生效**。ADR-015 的「整体继承 `gen.Tun` 避免重建」
+只发生在 `Reload` 路径（mobile.go:169-186），而 One-Tap 冷启动走 `StartWithTun`
+——订阅 tun 段在此路径下是权威的。
+
+**决策**：净化器在**写入沙盒之前**把 `auto-route` / `auto-detect-interface` /
+`strict-route` 强制为 `false`，`stack` 强制为 `gvisor`。
+
+#### 失败二：Scoped Storage 路径（导致 Rule/ASN Provider 全线加载失败）
+
+订阅常在 `rule-providers` / `proxy-providers` / `geox-url` 里硬编码
+`path: /sdcard/.config/...`。现代 Android 的 Scoped Storage 下
+应用无权读写该路径 → `permission denied`，规则集与 ASN 数据库全部落空，
+表现为「策略树没节点 + 规则不生效」。
+
+**决策**：正则匹配所有指向 `/sdcard/` / `/storage/emulated/0/` 的绝对路径，
+重写为 `context.filesDir.absolutePath` 下的私有目录。**只替换路径值，不动 URL** ——
+订阅节点服务器地址里出现 `/sdcard/` 子串的概率极低，但仍以 `path:` 等
+键值上下文为锚，避免误伤。
+
+#### 实现要点
+
+- 净化发生在**下载落盘之前**（`ProfileImporter.download` 内），
+  落盘的永远是净化后的内容，`Reload` 拿到的就是安全配置。
+- 每次净化都打印 `[Probe] Sanitize ...` 逐条记录改了什么，用户可自查。
+- **幂等**：净化后的配置再次导入不会二次改写，也不会破坏我们自己的
+  `config-vpn.yaml`（它本来就全 false）。
+
 ### ADR-023 — V2.0.1 热修复：VPN 拆除时序与 fake-ip DNS
 
 - **状态**：已采纳（V2.0.1 紧急热修复）
@@ -1604,6 +1654,8 @@ V1.5 ✅ 节点策略面板 + 批量测速 — 完成  5 组 27 节点策略树 
 V1.6 ✅ 图标 + 深色模式 + 纯净发版 — 完成  Vector 图标 / 深色玻璃适配 / clean Release
 V2.0 ✅ One-Tap + 二层策略树 + 规则面板 — 完成  一键连接 / 真实二层节点选择 / 动态背景
 V2.0.1 ✅ VPN 拆除时序 + fake-ip DNS — 完成  停止失效/断网根因修复（ADR-023）
+V2.0.2 ✅ 三层诊断探针 — 完成  订阅格式/Provider/配置覆盖可观测
+V2.0.3 ✅ 订阅 YAML 净化器 — 完成  netlink 禁令与Scoped Storage 路径改写（ADR-024）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```

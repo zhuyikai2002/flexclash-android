@@ -90,3 +90,38 @@ adb logcat -d | grep -E "Probe|ProfileImporter|ProxyClient|GoLog" > flexclash-di
 
 拿到日志确认后，我会实现自动解码 + 单节点链接（`vmess://` / `ss://` / `trojan://`）
 自动转成 mihomo `proxies:` 块的兜底路径。
+---
+
+## V2.0.3 新增：配置净化器（无需用户操作，已自动生效）
+
+导入订阅时会在**落盘前**自动改写 Android 不兼容项，日志里会出现：
+
+```
+[Probe] Sanitize: 已改写 6 项 1611B → 1647B
+[Probe]   1. auto-route → false（netlink 在 Android 被禁，必须由 VpnService 接管）
+[Probe]   2. auto-detect-interface → false（同上）
+[Probe]   3. strict-route → false（同上）
+[Probe]   4. tun.stack: system → gvisor（工程仅编译 with_gvisor）
+[Probe]   5. path: /sdcard/.config/rules/xxx.yaml → /data/user/0/<pkg>/files/.config/rules/xxx.yaml
+[Probe]   6. path: /storage/emulated/0/Android/data/... → /data/user/0/<pkg>/files/providers/xxx.yaml
+```
+
+**看到 `Sanitize: 无需改写`** = 你的订阅本来就兼容（少见，机场订阅几乎都违规）。
+
+### 净化了什么，为什么必须
+
+| 项 | 违规后果 | 依据 |
+|---|---|---|
+| `auto-route: true` | netlink 注入系统路由表 → `netlink socket in Android is banned by Google` | Google 在 Android 上封禁非系统应用的 netlink socket |
+| `auto-detect-interface: true` | 出站 socket 绑到 tun0 自身 → 回环 | 同 ADR-004防回环 |
+| `strict-route: true` | 依赖 netlink 策略路由规则 | 同上 |
+| `tun.stack: system/mixed` | 这些实现需要 netlink 创建网卡 | 工程仅编译 `-tags with_gvisor` |
+| `path: /sdcard/...` | Scoped Storage 下 `permission denied`，规则集/ASN 全线加载失败 | Android 10+ 分区存储 |
+
+⚠️ **宿主自带的兜底配置救不了这个场景**：One-Tap 冷启动走
+`StartWithTun` → `ParseWithPath(订阅文件)` → `ApplyConfig`，
+订阅的 tun 段在该路径下是权威的（ADR-015 的「整体继承」只发生在 Reload 路径）。
+
+### 若仍看到旧报错
+
+必须**删除旧订阅重新导入** —— 净化发生在导入时，已落盘的旧文件不会被追溯修改。
