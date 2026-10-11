@@ -70,6 +70,15 @@ object CoreBridge {
     /** 速率采样协程。仅在 initialize() 启动一次，随进程存活。 */
     private val trafficScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var trafficJob: Job? = null
+    /** 当前生效的配置档绝对路径；null 表示使用内置最小配置。 */
+    @Volatile
+    private var activeProfilePath: String? = null
+
+    /** 记录当前配置档，供 VPN 启动时直接加载。 */
+    fun setActiveProfile(path: String?) {
+        activeProfilePath = path
+    }
+
     /** TUN 是否真正激活。与 `_state.vpn` 等价但独立，避免被 protector 注入提前改写。 */
     private var tunActive = false
 
@@ -184,7 +193,8 @@ object CoreBridge {
      * @param goTunFd **必须**是通过 `dup()+detachFd()` 交出的专用 fd（ADR-007）。
      *   sing-tun 会主动关闭该 fd，成功移交后宿主绝不可再关闭。
      */
-    suspend fun startTun(goTunFd: Int): Unit = startInternal(CONFIG_VPN, goTunFd)
+    suspend fun startTun(goTunFd: Int): Unit =
+        startInternal(activeProfilePath ?: CONFIG_VPN, goTunFd)
 
     private suspend fun startInternal(configName: String, tunFd: Int): Unit {
         opMutex.withLock {
@@ -217,7 +227,12 @@ object CoreBridge {
             try {
                 // G-4：沙盒穿透基准只能由宿主显式传入。
                 val homeDir = context.filesDir.absolutePath
-                val configPath = ensureConfig(context, homeDir, configName)
+                // 绝对路径直接使用（配置档已在沙盒内落盘）；否则从 assets 复制内置配置。
+                val configPath = if (configName.startsWith("/")) {
+                    configName
+                } else {
+                    ensureConfig(context, homeDir, configName)
+                }
 
                 if (wantVpn) {
                     Mobile.startWithTun(homeDir, configPath, tunFd)

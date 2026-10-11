@@ -99,6 +99,14 @@ class MainActivity : ComponentActivity() {
                                 is ProfileImporter.Outcome.Success -> {
                                     store.upsert(outcome.profile)
                                     store.activeId = outcome.profile.id
+                                    // ★ 记录路径：下次开启 VPN 时直接加载该配置档，
+                                    // 从而「启动即带节点」，无需运行期热切换（见 ADR-015）。
+                                    CoreBridge.setActiveProfile(
+                                        java.io.File(
+                                            this@MainActivity.filesDir,
+                                            "profiles/${outcome.profile.fileName}",
+                                        ).absolutePath,
+                                    )
                                     profiles = store.list().toUiItems(store.activeId)
                                     CoreBridge.appendHostLog(
                                         "INFO",
@@ -120,6 +128,12 @@ class MainActivity : ComponentActivity() {
                             }
                             if (outcome is ProfileImporter.Outcome.Success) {
                                 store.activeId = item.id
+                                CoreBridge.setActiveProfile(
+                                    java.io.File(
+                                        this@MainActivity.filesDir,
+                                        "profiles/${outcome.profile.fileName}",
+                                    ).absolutePath,
+                                )
                                 profiles = store.list().toUiItems(store.activeId)
                                 toast("已切换到「${item.name}」")
                             } else if (outcome is ProfileImporter.Outcome.Failure) {

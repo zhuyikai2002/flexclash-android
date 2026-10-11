@@ -80,9 +80,6 @@ func start(homeDir string, configPath string, tunFd int) error {
 		log.Infoln("[flexclash] tun file descriptor injected: %d", tunFd)
 	}
 
-	// ★ 栈必须在 ApplyConfig 之前定死。
-	forceTunStack(cfg)
-
 	// force = true：强制按配置重建全部入站监听器。
 	executor.ApplyConfig(cfg, true)
 
@@ -174,13 +171,31 @@ func Reload(configPath string) (err error) {
 	// 把正在服务的隧道关掉，与"无缝热切"的目标直接矛盾。
 	// 这里把运行态的 fd 与 enable 原样搬到新配置，使 updateTun 重建出等价的隧道。
 	if gen := executor.GetGeneral(); gen != nil && gen.Tun.FileDescriptor > 0 {
-		cfg.General.Tun.Enable = true
-		cfg.General.Tun.FileDescriptor = gen.Tun.FileDescriptor
-		log.Infoln("[flexclash] tun fd %d carried over across reload", gen.Tun.FileDescriptor)
+		// ★ 必须**整体**继承 TUN 配置，而不是只搬 FileDescriptor。
+		//
+		// 原因：LC.Tun 有 Equal() 比较（listener/config/tun.go:106 会逐字段比对），
+		// updateTun 发现差异就会 ReCreateTun —— 而 Android 上重建 TUN 需要 netlink，
+		// 普通应用被 SELinux 拒绝：
+		//   Start TUN listening error: create NetworkUpdateMonitor:
+		//   netlink socket in Android is banned by Google
+		// 整体赋值使 Equal() 为真，updateTun 不再重建，隧道与出站均无感。
+		tun := gen.Tun
+		tun.Enable = true
+		cfg.General.Tun = tun
+		log.Infoln("[flexclash] tun config inherited (fd %d, stack %s) across reload",
+			gen.Tun.FileDescriptor, gen.Tun.Stack)
+	} else {
+		// ★ 无活动隧道时**必须强制关闭 tun**（状态污染修复）。
+		//
+		// 否则在代理模式下激活一份含 `tun.enable: true` 的订阅时，
+		// sing-tun 会尝试创建 /dev/net/tun 并失败（普通应用无权限），
+		// 却仍把状态标记为「已启用」。随后 StartWithTun 传入真实 fd 时，
+		// LC.Tun.Equal() 判定配置未变（FileDescriptor 不参与比较）→ 跳过重建
+		// → 日志里完全没有 `[TUN] Tun adapter listening at`，
+		// 隧道形同虚设、tun0 RX 恒为 0、流量全部进不来。
+		cfg.General.Tun.Enable = false
+		log.Infoln("[flexclash] no live tun; forcing tun.enable=false in reloaded config")
 	}
-
-	// ★ 与 start 同款：栈与控制面都要重新钉死。
-	forceTunStack(cfg)
 
 	// force = true：重建入站监听，确保 mixed-port 等变更生效。
 	executor.ApplyConfig(cfg, true)
@@ -231,20 +246,6 @@ func SetControllerSecret(secret string) (err error) {
 // `external-controller: 0.0.0.0:9090` + `secret: ""`，从而在设备上开出一个
 // 无鉴权的完整控制 API（改配置、装外部控制器、切全局模式）。
 // 故地址恒为环回，secret 恒为宿主注入的随机 UUID。
-// forceTunStack 强制 TUN 栈为 system。
-//
-// ★ 时机极其重要：必须在 executor.ApplyConfig **之前**调用 ——
-// ApplyConfig 内部的 updateTun 会立刻按 cfg.General.Tun.Stack 建栈，
-// 之后再改字段已无济于事（实测：写在 ApplyConfig 之后，日志仍显示 gVisor）。
-//
-// 为什么选 system（实测 2026-10-11）：gVisor 栈下 mihomo v1.19.32 不喂入流量统计，
-// /traffic 恒返回 0；system 栈走内核 IP 栈，统计链路不同。
-//
-// 同理必须强制而非信任配置：订阅是不可信输入，不能让它把栈改回去。
-func forceTunStack(cfg *config.Config) {
-	cfg.General.Tun.Stack = constant.TunSystem
-}
-
 func forceController(cfg *config.Config) {
 	if cfg.Controller == nil {
 		cfg.Controller = &config.Controller{}
