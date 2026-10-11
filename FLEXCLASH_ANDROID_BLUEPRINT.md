@@ -1219,6 +1219,63 @@ Builder()
   - 背景必须有**柔和彩色渐变色块**（Mesh Gradient），否则毛玻璃没有可折射的内容，
     视觉上只是一块灰板 —— 这是玻璃效果能否"惊艳"的关键前提
 
+### ADR-019 — 节点策略树与批量测速方案
+
+- **状态**：已采纳（V1.5）
+- **目标**：补齐桌面级代理软件的核心能力 —— 策略组管理 + 真实延迟测速矩阵。
+
+#### ⚠️ 先纠正一个数据源误解（实测查证 `hub/route/server.go:130-137`）
+
+指令中指定的 `/providers/proxies` 与策略组**不是同一个东西**：
+
+| 路由 | 挂载函数 | 内容 |
+|---|---|---|
+| `GET /proxies` | `proxyRouter()` | `tunnel.Proxies()` 的**扁平 map**，含策略组（Selector/URLTest/Fallback）与其成员 |
+| `GET /providers/proxies` | `proxyProviderRouter()` | **订阅 provider**（配置的 `proxy-providers`），与运行时策略组无关 |
+
+**决策**：策略树数据源用 **`GET /proxies`**，`/providers/proxies` 仅在未来做
+「订阅源管理」时才需要。若照指令用 `/providers/proxies` 会拿到空列表——
+因为测试配置并未定义任何 `proxy-providers`。
+
+#### 控制面契约（均已查证自 v1.19.32 源码，非凭记忆）
+
+| 用途 | 请求 | 响应 |
+|---|---|---|
+| 拉策略树 | `GET /proxies` | `{"proxies": { "<name>": {…}, … }}` |
+| 单节点测速 | `GET /proxies/{name}/delay?timeout=5000&url=…` | 成功 `{"delay": 123}`；**超时 504**；失败 503 |
+| 手动切换 | `PUT /proxies/{groupName}` body `{"name":"<node>"}` | 204 |
+
+- 单个策略组的 JSON 由 `adapter/adapter.go:136 MarshalJSON` 合成，
+  关键字段：`name` / `type` / `all`（成员列表）/ `now`（当前选中）/ `udp` / `alive`。
+- **测速失败不是异常路径而是常态**（节点不通就是不通），故客户端必须把
+  504/503 解析为「超时 / 失败」状态而非抛错，否则批量测速会因一个坏节点整批失败。
+
+#### 并发与线程模型（硬约束）
+
+- 测速是**网络 IO**，绝不能跑在主线程：`ProxyClient` 内部用
+  `Dispatchers.IO` + `Semaphore(8)` 限流，**并发上限 8** ——
+  无上限会让模拟器/中低端机同时开几十条 TLS 连接而ANR。
+- 每个节点的测速是**独立协程 + 独立 StateFlow 更新**，
+  单个节点失败不影响其余（`supervisorScope` 而非 `coroutineScope`）。
+- 复用同一个 `OkHttpClient`（连接池共享），但**不复用 ConnectionWsClient 实例** ——
+  职责分离，避免长连接与短请求互相拖累。
+
+#### 状态管理
+
+`ProxyController` 持有：
+- `groups: StateFlow<List<ProxyGroup>>` —— 策略树
+- `delays: StateFlow<Map<String, Int>>` —— 节点名 → 毫秒数（-1 表示超时/失败）
+- `testing: StateFlow<Set<String>>` —— 正在测速的节点集合（驱动 UI 上的转圈）
+
+用 `Map` 而非挂在 group 对象内，是为了让测速结果的更新**不触发整棵树重组**（同 ADR-017）。
+
+#### UI 契约
+
+- 策略组卡片可展开，成员行显示：名称 + 当前选中态（高亮）+ 延迟徽标。
+- 延迟配色：`≤300ms` 绿 / `≤800ms` 黄 / `>800ms` 橙 / 超时红。
+- 点击成员行 → `selectNode` → 乐观更新本地 `now`，失败则回滚并提示。
+- 组卡片上的闪电按钮 → 并发测速该组全部节点，**不阻塞滚动与点击**。
+
 ### ADR-018 — 玻璃"看得见模糊"的三个必要条件（V1.4 视觉调优）
 
 - **状态**：已采纳（V1.4 实测修订，ADR-016 的补充）
@@ -1337,6 +1394,7 @@ V1.1 ✅ UI 架构重绘    — 完成  MD3 三 Tab 导航 + 首页/节点/设�
 V1.2 ✅ 订阅与热切换   — 完成  Reload 热切换 + 事务性导入 + 真实 Trojan 节点端到端
 V1.3 ✅ 正式发版       — 完成  全 3 ABI 内核 + Release APK
 V1.4 ✅ 液态玻璃 + 连接控制台 — 完成  haze 玻璃 + 悬浮底栏 + 实时连接追踪 + 视觉调优（ADR-018）
+V1.5 ✅ 节点策略面板 + 批量测速 — 完成  5 组 27 节点策略树 + 真实延迟矩阵 + 手动切换
 ```
 
 #### M5 验收记录（2026-10-10，API 36 模拟器arm64，debug 构建）

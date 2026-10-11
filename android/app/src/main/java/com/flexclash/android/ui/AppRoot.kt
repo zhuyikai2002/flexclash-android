@@ -47,6 +47,7 @@ import androidx.navigation.compose.rememberNavController
 import com.flexclash.android.core.Connection
 import com.flexclash.android.core.CoreState
 import com.flexclash.android.core.LogLine
+import com.flexclash.android.core.ProxyGroup
 import com.flexclash.android.ui.glass.GlassSpec
 import com.flexclash.android.ui.glass.GlassSurface
 import com.flexclash.android.ui.glass.MeshGradientBackground
@@ -57,6 +58,7 @@ import com.flexclash.android.ui.screens.HomeScreen
 import com.flexclash.android.ui.screens.LogsScreen
 import com.flexclash.android.ui.screens.ProfileItem
 import com.flexclash.android.ui.screens.ProfilesScreen
+import com.flexclash.android.ui.screens.ProxyConsoleScreen
 import com.flexclash.android.ui.screens.SettingsScreen
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
@@ -98,6 +100,11 @@ fun AppRoot(
     activeConnections: Int,
     uptime: String,
     connections: List<Connection>,
+    proxyGroups: List<ProxyGroup>,
+    proxyDelays: Map<String, Int>,
+    proxyTesting: Set<String>,
+    onSelectNode: (ProxyGroup, String) -> Unit,
+    onTestGroup: (ProxyGroup) -> Unit,
     onToggleCore: () -> Unit,
     onToggleVpn: () -> Unit,
     onClearLogs: () -> Unit,
@@ -159,6 +166,17 @@ fun AppRoot(
                         ConnectionsScreen(
                             hazeState = hazeState,
                             connections = connections,
+                        )
+                    }
+
+                    composable(Destination.ProxyConsole.route) {
+                        ProxyConsoleScreen(
+                            hazeState = hazeState,
+                            groups = proxyGroups,
+                            delays = proxyDelays,
+                            testing = proxyTesting,
+                            onSelect = onSelectNode,
+                            onTestGroup = onTestGroup,
                         )
                     }
 

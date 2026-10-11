@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flexclash.android.ui.GlassBar
 import com.flexclash.android.ui.components.InlineBadge
 
 /** 本地配置档（订阅 / 本地配置）条目。 */
@@ -77,6 +78,11 @@ fun ProfilesScreen(
                 onClick = { showDialog = true },
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text("添加订阅") },
+                // ★ ADR-016：底栏改为覆盖式悬浮后，Scaffold 默认把FAB 放在
+                // 屏幕底部 —— 与悬浮底栏完全重叠且被其遮挡（实测 FAB 落在
+                // [702,2085][1038,2232]，底栏占 [47,2058][1033,2237]）。
+                // 这里把 FAB 抬到玻璃栏之上。
+                modifier = Modifier.padding(bottom = GlassBar.contentBottomPadding),
             )
         },
     ) { padding ->

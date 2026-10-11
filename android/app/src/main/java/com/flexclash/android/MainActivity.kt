@@ -71,6 +71,10 @@ class MainActivity : ComponentActivity() {
                 val traffic by CoreBridge.traffic.collectAsStateWithLifecycle()
                 val activeConns by CoreBridge.connectionCount.collectAsStateWithLifecycle()
                 val liveConns by CoreBridge.connections.collectAsStateWithLifecycle()
+                // V1.5 策略树与测速状态（ADR-019）
+                val proxyGroups by CoreBridge.proxyController.groups.collectAsStateWithLifecycle()
+                val proxyDelays by CoreBridge.proxyController.delays.collectAsStateWithLifecycle()
+                val proxyTesting by CoreBridge.proxyController.testing.collectAsStateWithLifecycle()
                 val uptime by rememberUptime(state.status == CoreStatus.RUNNING)
 
                 val store = remember { ProfileStore(this@MainActivity) }
@@ -84,6 +88,15 @@ class MainActivity : ComponentActivity() {
                     traffic = traffic,
                     activeConnections = activeConns,
                     connections = liveConns,
+                    proxyGroups = proxyGroups,
+                    proxyDelays = proxyDelays,
+                    proxyTesting = proxyTesting,
+                    onSelectNode = { group, node ->
+                        CoreBridge.proxyController.select(group, node)
+                    },
+                    onTestGroup = { group ->
+                        CoreBridge.proxyController.testGroup(group)
+                    },
                     uptime = uptime,
                     onToggleCore = ::dispatchToggle,
                     onToggleVpn = ::dispatchVpn,
@@ -130,6 +143,8 @@ class MainActivity : ComponentActivity() {
                             }
                             if (outcome is ProfileImporter.Outcome.Success) {
                                 store.activeId = item.id
+                                // 配置已热切换：策略组与节点全部改变，需重拉（ADR-019）
+                                CoreBridge.reloadPolicyTree()
                                 CoreBridge.setActiveProfile(
                                     java.io.File(
                                         this@MainActivity.filesDir,

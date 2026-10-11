@@ -57,7 +57,15 @@ object CoreBridge {
 
     private const val LOG_CAPACITY = 500
     private const val SAMPLE_INTERVAL_MS = 1000L
-    private const val CONFIG_PROXY = "config.yaml"
+    /**
+ * 控制面重建后的等待时长。
+ *
+ * 模式切换会触发 Go 侧 `route.ReCreateServer`，此刻监听端口刚被销毁重建，
+ * 立即请求 `/proxies` 会得到 `unexpected end of stream`。留一拍再拉最稳妥。
+ */
+private const val CONTROL_PLANE_SETTLE_MS = 800L
+
+private const val CONFIG_PROXY = "config.yaml"
     private const val CONFIG_VPN = "config-vpn.yaml"
     private const val MIXED_PORT = 7890
 
@@ -73,6 +81,20 @@ object CoreBridge {
     /** 当前生效的配置档绝对路径；null 表示使用内置最小配置。 */
     @Volatile
     private var activeProfilePath: String? = null
+
+    /**
+     * 配置热切换后重拉策略树。
+     *
+     * ★ 必要性：`Reload` 只换策略与节点，**不改变内核运行状态**，
+     * 因此 `observeTrafficLifecycle` 那条 RUNNING 状态流不会触发，
+     * 策略控制台会一直显示切换前的旧节点。
+     */
+    fun reloadPolicyTree() {
+        trafficScope.launch {
+            delay(CONTROL_PLANE_SETTLE_MS)
+            proxyController.refresh(force = true)
+        }
+    }
 
     /** 记录当前配置档，供 VPN 启动时直接加载。 */
     fun setActiveProfile(path: String?) {
@@ -90,6 +112,16 @@ object CoreBridge {
         },
         onTraffic = { snapshot -> _traffic.value = snapshot },
     )
+
+    /**
+     * 策略树与测速控制（ADR-019）。
+     *
+     * 复用 [ConnectionWsClient] 的 secret：控制面只有一个鉴权密钥，
+     * 另生成一份会导致 `/proxies` 全部 401。
+     */
+    val proxyController: ProxyController by lazy {
+        ProxyController(ProxyClient(secretProvider = { connectionWs.secret }))
+    }
 
     private val _connections = MutableStateFlow<List<Connection>>(emptyList())
 
@@ -165,12 +197,24 @@ object CoreBridge {
     }
 
     private fun openStream() {
-        if (connectionWs.isConnected) return
-        connectionWs.connect()
+        if (!connectionWs.isConnected) connectionWs.connect()
+        // ★ 策略树拉取必须**延后**到控制面真正就绪之后。
+        //
+        // 原因：模式切换（代理↔TUN）会触发 Go 侧 route.ReCreateServer 重建控制面，
+        // 此刻任何在途请求都会得到 `unexpected end of stream on .../proxies`。
+        // 若此时清空 groups，UI 会闪回空态且因 `loaded` 已置位而不再重试。
+        // 故：延迟一拍再拉，且失败时保留旧数据。
+        trafficScope.launch {
+            delay(CONTROL_PLANE_SETTLE_MS)
+            proxyController.refresh(force = true)
+        }
     }
 
     private fun closeStream() {
         connectionWs.disconnect()
+        // 控制面已消失，策略树与测速结果一并失效（ADR-019）。
+        // 仅在**内核停止**时清空；模式切换导致的控制面重建不清（见 openStream 注释）
+        if (_state.value.status != CoreStatus.RUNNING) proxyController.invalidate()
         _traffic.value = null
         _connections.value = emptyList()
         _connectionCount.value = 0
