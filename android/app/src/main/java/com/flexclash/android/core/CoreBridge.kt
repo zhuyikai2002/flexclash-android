@@ -82,11 +82,24 @@ object CoreBridge {
     /** TUN 是否真正激活。与 `_state.vpn` 等价但独立，避免被 protector 注入提前改写。 */
     private var tunActive = false
 
-    /** 数据来源：external-controller 的 /connections（ADR-014 降级方案）。 */
-    private val connectionMonitor = ConnectionMonitor { stats ->
-        _traffic.value = stats.traffic
-        _connectionCount.value = stats.activeCount
-    }
+    /** 数据来源：external-controller 的 /connections（ADR-014 / ADR-017）。 */
+    private val connectionWs = ConnectionWsClient(
+        onConnections = { list ->
+            _connections.value = list
+            _connectionCount.value = list.size
+        },
+        onTraffic = { snapshot -> _traffic.value = snapshot },
+    )
+
+    private val _connections = MutableStateFlow<List<Connection>>(emptyList())
+
+    /**
+     * 实时活跃连接列表。
+     *
+     * 每次推送**整体替换**（`/connections` 是全量快照而非增量），
+     * Compose 依 `key = { it.id }` 做差量刷新（ADR-017）。
+     */
+    val connections: StateFlow<List<Connection>> = _connections.asStateFlow()
 
     private val _connectionCount = MutableStateFlow(0)
 
@@ -132,7 +145,7 @@ object CoreBridge {
         _state.value = _state.value.copy(version = Mobile.version())
 
         // ★ 必须早于任何 Start / Reload：内核据此强绑 127.0.0.1:9090 并设置鉴权 secret。
-        connectionMonitor.registerSecret()
+        connectionWs.registerSecret()
         observeTrafficLifecycle()
     }
 
@@ -152,13 +165,14 @@ object CoreBridge {
     }
 
     private fun openStream() {
-        if (connectionMonitor.isConnected) return
-        connectionMonitor.connect()
+        if (connectionWs.isConnected) return
+        connectionWs.connect()
     }
 
     private fun closeStream() {
-        connectionMonitor.disconnect()
+        connectionWs.disconnect()
         _traffic.value = null
+        _connections.value = emptyList()
         _connectionCount.value = 0
     }
 

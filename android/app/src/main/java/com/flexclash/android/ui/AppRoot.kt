@@ -1,19 +1,42 @@
 package com.flexclash.android.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -21,20 +44,51 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.flexclash.android.core.Connection
 import com.flexclash.android.core.CoreState
 import com.flexclash.android.core.LogLine
+import com.flexclash.android.ui.glass.GlassSpec
+import com.flexclash.android.ui.glass.GlassSurface
+import com.flexclash.android.ui.glass.MeshGradientBackground
+import com.flexclash.android.ui.glass.hazeSourceOf
 import com.flexclash.android.ui.model.TrafficSnapshot
+import com.flexclash.android.ui.screens.ConnectionsScreen
 import com.flexclash.android.ui.screens.HomeScreen
 import com.flexclash.android.ui.screens.LogsScreen
 import com.flexclash.android.ui.screens.ProfileItem
 import com.flexclash.android.ui.screens.ProfilesScreen
 import com.flexclash.android.ui.screens.SettingsScreen
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.rememberHazeState
+
+/** 底栏视觉常量（ADR-016 视觉契约）。 */
+@androidx.compose.material3.ExperimentalMaterial3Api
+object GlassBar {
+    val cornerRadius = 28.dp
+    val horizontalMargin = 18.dp
+    val bottomMargin = 14.dp
+    val height = 68.dp
+
+    /** 内容底部留白：栏高 + 外边距，保证末项能滚到栏上方而非被遮挡。 */
+    val contentBottomPadding = height + bottomMargin + 32.dp
+
+    val topInset: androidx.compose.ui.unit.Dp
+        @Composable get() = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+    val bottomInset: androidx.compose.ui.unit.Dp
+        @Composable get() = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+}
 
 /**
- * 应用根骨架：底部导航 + Navigation Compose（蓝图 §7.4）。
+ * 应用根骨架 —— **沉浸式悬浮液态玻璃**（ADR-016）。
  *
- * 日志页是二级页面（从首页右上角进入），不占用底部主导航 —— 保持主导航稳定。
+ * 布局契约要点：
+ * - 不再使用 `Scaffold(bottomBar = …)`。MD3 的 Scaffold 是**截断式**的，
+ *   bottomBar 会占据布局高度，内容永远无法从其下方穿过；
+ * - 这里用 `Box` 叠放：内容 `fillMaxSize()` 铺满，底栏以 `Alignment.BottomCenter`
+ *   **覆盖**在上层，内容因此能真正从玻璃栏下方滚过。
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot(
     state: CoreState,
@@ -43,6 +97,7 @@ fun AppRoot(
     traffic: TrafficSnapshot?,
     activeConnections: Int,
     uptime: String,
+    connections: List<Connection>,
     onToggleCore: () -> Unit,
     onToggleVpn: () -> Unit,
     onClearLogs: () -> Unit,
@@ -55,93 +110,175 @@ fun AppRoot(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    val hazeState = rememberHazeState()
 
-    // 日志页为二级页：出现时隐藏底部导航，避免"返回"目标歧义。
     val showBottomBar = bottomNavItems.any { item ->
         currentDestination?.hierarchy?.any { it.route == item.destination.route } == true
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        bottomBar = {
-            AnimatedVisibility(
-                visible = showBottomBar,
-                enter = slideInVertically { it },
-                exit = slideOutVertically { it },
-            ) {
-                NavigationBar {
-                    bottomNavItems.forEach { item ->
-                        val selected =
-                            currentDestination?.hierarchy?.any { it.route == item.destination.route } == true
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(item.destination.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) {
-                                        item.selectedIcon
-                                    } else {
-                                        item.unselectedIcon
-                                    },
-                                    contentDescription = item.label,
-                                )
-                            },
-                            label = { Text(item.label) },
+    Box(modifier.fillMaxSize()) {
+        // ── 背景：Mesh 渐变（玻璃可折射内容的来源）──
+        MeshGradientBackground {
+            // 整棵内容树作为 haze source，底栏据此采样真实滚动内容
+            Box(Modifier.fillMaxSize().hazeSourceOf(hazeState)) {
+                NavHost(
+                    navController = navController,
+                    startDestination = Destination.Home.route,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    composable(Destination.Home.route) {
+                        HomeScreen(
+                            hazeState = hazeState,
+                            state = state,
+                            traffic = traffic,
+                            activeConnections = activeConnections,
+                            uptime = uptime,
+                            onToggleCore = onToggleCore,
+                            onToggleVpn = onToggleVpn,
+                            onOpenLogs = { navController.navigate(Destination.Logs.route) },
+                        )
+                    }
+
+                    composable(Destination.Profiles.route) {
+                        ProfilesScreen(
+                            hazeState = hazeState,
+                            profiles = profiles,
+                            busy = importBusy,
+                            onImport = onImportProfile,
+                            onSelect = onSelectProfile,
+                        )
+                    }
+
+                    composable(Destination.Connections.route) {
+                        ConnectionsScreen(
+                            hazeState = hazeState,
+                            connections = connections,
+                        )
+                    }
+
+                    composable(Destination.Settings.route) {
+                        SettingsScreen(hazeState = hazeState, state = state, onForceGC = onForceGC)
+                    }
+
+                    composable(Destination.Logs.route) {
+                        LogsScreen(
+                            hazeState = hazeState,
+                            logs = logs,
+                            onClear = onClearLogs,
+                            onForceGC = onForceGC,
+                            onBack = { navController.popBackStack() },
                         )
                     }
                 }
             }
-        },
-    ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = Destination.Home.route,
-            // 仅施加底部栏内边距；每个页面自持 Scaffold 负责 TopAppBar 与状态栏
-            modifier = Modifier.padding(
-                bottom = if (showBottomBar) padding.calculateBottomPadding() else 0.dp,
-            ),
+        }
+
+        // ── 悬浮玻璃底栏：覆盖在内容之上 ──
+        if (showBottomBar) {
+            FloatingGlassBar(
+                hazeState = hazeState,
+                currentRoute = currentDestination?.route,
+                onNavigate = { route ->
+                    navController.navigate(route) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+/**
+ * 悬浮毛玻璃底栏。
+ *
+ * 三层配方：外边距（悬浮感）→ haze 真实模糊 + 半透明底 → 渐变切边描边。
+ */
+@Composable
+private fun FloatingGlassBar(
+    hazeState: HazeState,
+    currentRoute: String?,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = GlassBar.horizontalMargin)
+            .padding(bottom = GlassBar.bottomMargin + GlassBar.bottomInset),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        GlassSurface(
+            hazeState = hazeState,
+            spec = GlassSpec(cornerRadius = GlassBar.cornerRadius, alpha = 0.30f),
+            modifier = Modifier.fillMaxWidth().height(GlassBar.height),
         ) {
-            composable(Destination.Home.route) {
-                HomeScreen(
-                    state = state,
-                    traffic = traffic,
-                    activeConnections = activeConnections,
-                    uptime = uptime,
-                    onToggleCore = onToggleCore,
-                    onToggleVpn = onToggleVpn,
-                    onOpenLogs = { navController.navigate(Destination.Logs.route) },
-                )
-            }
-
-            composable(Destination.Profiles.route) {
-                ProfilesScreen(
-                    profiles = profiles,
-                    busy = importBusy,
-                    onImport = onImportProfile,
-                    onSelect = onSelectProfile,
-                )
-            }
-
-            composable(Destination.Settings.route) {
-                SettingsScreen(state = state, onForceGC = onForceGC)
-            }
-
-            composable(Destination.Logs.route) {
-                LogsScreen(
-                    logs = logs,
-                    onClear = onClearLogs,
-                    onForceGC = onForceGC,
-                    onBack = { navController.popBackStack() },
-                )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                bottomNavItems.forEach { item ->
+                    GlassNavItem(
+                        item = item,
+                        selected = currentRoute == item.destination.route,
+                        onClick = { onNavigate(item.destination.route) },
+                    )
+                }
             }
         }
+    }
+}
+
+/** 底栏单个导航项。选中时图标与文字做平滑的颜色/缩放过渡。 */
+@Composable
+private fun GlassNavItem(
+    item: BottomNavItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val tint by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(220),
+        label = "navTint",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.06f else 1f,
+        animationSpec = tween(220),
+        label = "navScale",
+    )
+
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+            contentDescription = item.label,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(item.label, style = MaterialTheme.typography.labelSmall, color = tint)
     }
 }

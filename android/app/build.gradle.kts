@@ -56,6 +56,10 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
+        // ADR-016：haze 必须锁 1.7.3。2.0.x 是破坏性重构（移除 HazeStyle，
+        // 改为 hazeEffect(factory, …) 工厂作用域模型），不存在「升级即可」的路径，
+        // 故在此显式豁免版本提示并保留理由。
+        disable += "NewerVersionAvailable"
     }
 }
 
@@ -64,6 +68,13 @@ kotlin {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         // 「0 warning」硬门禁：Kotlin 编译警告同样视为错误。
         allWarningsAsErrors.set(true)
+        // ADR-016 沉浸式布局需要 WindowInsets.statusBars/navigationBars，
+        // 二者在当前 Compose 版本仍为实验 API。用编译级 opt-in 一次性放行，
+        // 避免在每个使用点重复标注。
+        freeCompilerArgs.addAll(
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.foundation.layout.ExperimentalLayoutApi",
+        )
     }
 }
 
@@ -80,6 +91,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    // ADR-016：真实背景模糊（Liquid Glass）
+    implementation(libs.haze)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)

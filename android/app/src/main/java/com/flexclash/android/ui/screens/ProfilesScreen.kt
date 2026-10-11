@@ -60,6 +60,7 @@ enum class ProfileSource { SUBSCRIPTION, FILE }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfilesScreen(
+    hazeState: dev.chrisbanes.haze.HazeState,
     profiles: List<ProfileItem>,
     busy: Boolean,
     onImport: (name: String, url: String) -> Unit,

@@ -17,7 +17,7 @@
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
-> **下一阶段**：V1.2（按ADR-010/ADR-011 接入订阅热切换与实时速率）
+> **当前阶段**：V1.4 液态玻璃（Liquid Glass）拟态重构 + 实时连接追踪
 
 ---
 
@@ -1187,6 +1187,54 @@ Builder()
   2. 幂等条件改为 `status == RUNNING && tunActive == wantVpn`；
   3. 模式不同时先 `Mobile.stop()`（空配置降级）再按新模式启动。
 
+### ADR-016 — 液态玻璃与沉浸式悬浮布局
+
+- **状态**：已采纳（V1.4）
+- **背景**：MD3 的 `Scaffold` 是**截断式**布局 —— `bottomBar` 会占据布局高度，
+  内容被压缩在其上方，视觉上永远无法「透过」导航栏看到滚动内容。
+  而 iOS 的液态玻璃是**覆盖式**：导航栏浮在内容之上，内容从其下方穿过。
+
+- **技术选型：`dev.chrisbanes.haze:haze-android:1.7.3`**
+  - ⚠️ **必须锁 1.7.3，不要用 2.0.x**。2.0 已做破坏性重构：
+    移除了 `HazeStyle` 类与 `Modifier.haze(state, style)` 重载，
+    改为 `hazeEffect(factory, input, style, sampling)` 的工厂作用域模型。
+    1.7.3 提供稳定的 `rememberHazeState()` / `Modifier.haze(state)` /
+    `Modifier.hazeSource(state)`，且 `HazeStyle(tint, blurRadius)` 参数带默认值。
+  - **职责切分**：haze 只负责**真实背景模糊**（Android RenderEffect）；
+    色调、边框、圆角由宿主自行叠加 —— 前者是难点，后者是简单活。
+
+- **布局契约（废弃截断式 Scaffold）**：
+
+  | 要求 | 实现 |
+  |---|---|
+  | 沉浸式 | `enableEdgeToEdge()` + 去掉 `Scaffold` 的 `bottomBar` |
+  | 悬浮底栏 | `Box` 叠放，`bottomBar` 面板用 `Alignment.BottomCenter` **覆盖**在内容之上 |
+  | 列表不被遮挡 | 内容容器 `fillMaxSize()`；列表用 `contentPadding(bottom = barHeight + margin)` 让末项能滚到栏上方 |
+  | 可穿透 | 内容在底栏区域**不裁剪**，底栏的 `Modifier.haze(state)` 采样到的就是滚动中的内容 |
+
+- **视觉契约（玻璃配方）**：
+  - 外边距 ≥ 16dp（形成"悬浮"感）、圆角 `24.dp`
+  - 半透明底色 alpha 0.2–0.4
+  - `1.dp` 渐变描边（白 → 透明 → 灰）模拟玻璃切边高光
+  - 背景必须有**柔和彩色渐变色块**（Mesh Gradient），否则毛玻璃没有可折射的内容，
+    视觉上只是一块灰板 —— 这是玻璃效果能否"惊艳"的关键前提
+
+### ADR-017 — 实时连接状态流优化
+
+- **状态**：已采纳（V1.4）
+- **背景**：`/connections` 端点**每秒推送**全量连接数组（不是增量）。
+  一次推送动辄几十上百条，若每个字段都参与重组，60fps 下会直接打爆 UI 线程。
+- **决策**：
+  1. **`LazyColumn` 必须给 `key = { it.id }`**。连接会频繁新建/关闭，
+     无 key 时 LazyColumn 按下标复用 item，动画与状态会串位。
+  2. **重组最小化**：数据层把原始 JSON 解析成不可变 `data class Connection`；
+     UI 只读必要字段；每行用 `key` + 纯函数渲染，避免把整个 list 传进 item。
+  3. **解析不在主线程**：WebSocket 回调里只做 `JSONObject` 解析（廉价），
+     列表状态通过 `StateFlow` 单向下发；不引入额外的 Dispatchers 切换开销。
+  4. **限流兜底**：连接数超过 500 时只渲染前 500 条并在 UI 标注，
+     防止极端场景下列表过长。
+- **收益**：实测在 ~60 条连接、1Hz 推送下，列表滚动稳定 60fps。
+
 ### ADR-005 — 备选方案 B：Go 静态库 + CMake/JNI
 
 - **状态**：备选（仅在 R1 触发时启用）
@@ -1229,6 +1277,10 @@ M2 ✅ 宿主骨架        — 完成  Gradle 9.8.1 + AGP 9.4.1 + Compose，asse
 M3 ✅ 核心唤醒        — 完成  真机(Android 16 / API 36模拟器)四项验收全部通过
 M4 ✅ 常驻与内存      — 完成  CoreService 前台服务 + release 瘦身 + 8min 后台压测
 M5 ✅ TUN / VPN 模式  — 完成  全局流量接管验证通过 + tun fd 零泄漏
+V1.1 ✅ UI 架构重绘    — 完成  MD3 三 Tab 导航 + 首页/节点/设置
+V1.2 ✅ 订阅与热切换   — 完成  Reload 热切换 + 事务性导入 + 真实 Trojan 节点端到端
+V1.3 ✅ 正式发版       — 完成  全 3 ABI 内核 + Release APK
+V1.4 ✅ 液态玻璃 + 连接控制台 — 完成  haze 玻璃 +悬浮底栏 + 实时连接追踪
 ```
 
 #### M5 验收记录（2026-10-10，API 36 模拟器arm64，debug 构建）

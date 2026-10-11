@@ -35,6 +35,7 @@ import com.flexclash.android.ui.components.SectionLabel
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    hazeState: dev.chrisbanes.haze.HazeState,
     state: CoreState,
     onForceGC: () -> Unit,
     modifier: Modifier = Modifier,

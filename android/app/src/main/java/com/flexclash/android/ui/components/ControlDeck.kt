@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flexclash.android.ui.glass.GlassSurface
 
 /**
  * 一体化启停控件。
@@ -194,6 +195,34 @@ fun InlineBadge(text: String, tint: Color, modifier: Modifier = Modifier) {
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = tint,
+        )
+    }
+}
+
+/**
+ * 玻璃质感的一体化启停控件。
+ *
+ * 沿用 V1.1 的单一控件设计（配色随状态平滑过渡），外层改用玻璃表面，
+ * 使按钮本身也参与背景模糊。
+ */
+@Composable
+fun GlassControlDeck(
+    running: Boolean,
+    busy: Boolean,
+    onToggleCore: () -> Unit,
+    modifier: Modifier = Modifier,
+    hazeState: dev.chrisbanes.haze.HazeState,
+) {
+    GlassSurface(
+        hazeState = hazeState,
+        spec = com.flexclash.android.ui.glass.GlassSpec(alpha = 0.30f),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        PowerButton(
+            running = running,
+            busy = busy,
+            onClick = onToggleCore,
+            modifier = Modifier.padding(10.dp),
         )
     }
 }
