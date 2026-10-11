@@ -1266,6 +1266,79 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-023 — V2.0.1 热修复：VPN 拆除时序与 fake-ip DNS
+
+- **状态**：已采纳（V2.0.1 紧急热修复）
+- **触发**：实机安装 Release 后反馈两个致命问题：① 停止失效（状态栏 VPN 钥匙不消失）；
+  ② 开启后完全无法上网。
+
+#### 根因一：teardown 与 stopSelf 的竞态（导致「停止失效」）
+
+旧实现：
+```kotlin
+override fun onStartCommand(...): Int {
+    ACTION_STOP -> { teardown(); stopSelf(); ... }   // ★ 两者都是同步调用
+}
+private fun teardown() {
+    scope.launch {          // ★ 异步
+        CoreBridge.stop(); closeGoFd(); closeTunnel()   // ← 关闭 PFD 在这里
+    }
+}
+```
+致命之处：`teardown()` 只是**启动协程**就立刻返回，随后 `stopSelf()` 同步触发
+`onDestroy()` → `scope.cancel()`，协程在 `closeTunnel()` **之前**被取消。
+
+后果链：PFD 永不关闭 → 系统侧 tun0 不消失 → 路由表仍指向它 →
+**内核已停而隧道仍在接管全部流量，无人转发 → 彻底断网**。
+这同时解释了「停止失效」与「无法上网」两个症状。
+
+**修复**：
+1. `stopSelf()` 移到 teardown 协程的**末尾**，确保 PFD 已关闭才停服务；
+2. `onDestroy()` 增加**同步兜底** `closeTunnel()`（close fd 本身是同步的，无时序风险）；
+3. 加 `teardownJob` 防重入。
+
+#### 根因二：DNS 配置是致命组合（导致「无法上网」）
+
+旧配置：`Builder.addDnsServer("1.1.1.1")` + `config-vpn.yaml` 的 `dns.enable: false`。
+
+问题：系统**所有**域名解析被强制走 1.1.1.1 这唯一一条路径。
+该地址在实机/受限网络常不可达或被污染 → 解析全部超时 →
+域名解析全失败 =「完全无法上网」，而此时 TCP/IP 层其实一切正常。
+ADR-008 当初关掉内核 DNS 的理由是「避免第二条不受 protect 保护的出站路径」，
+但这个顾虑在 `dialer.DefaultSocketHook` 已全局生效的前提下不再成立。
+
+**修复（改用 mihomo 官方 Android 客户端的标准方案）**：
+- `Builder.addDnsServer("198.18.0.2")` —— fake-ip 段内的内核 DNS 虚拟入口；
+- `config-vpn.yaml`：`dns.enable: true` / `enhanced-mode: fake-ip` /
+  `fake-ip-range: 198.18.0.1/16` / `listen: 0.0.0.0:53`；
+- `tun.dns-hijack: [any:53]` —— 劫持**全部** DNS 查询，否则应用直连
+  8.8.8.8 的查询会绕过 fake-ip 体系，导致映射表与真实连接对不上；
+- 上游用国内 DoH（`223.5.5.5` / `120.53.53.53`），避免依赖境外 DNS。
+
+⚠️ **订阅的 `tun` 块必须与 `config-vpn.yaml` 逐字段一致**，
+否则 `LC.Tun.Equal()` 判定差异会触发 `ReCreateTun` → Android netlink 权限拒绝
+（同 ADR-015 的坑）。
+
+#### 附带修正：stop 不可用 startForegroundService
+
+实测踩坑：用 `startForegroundService` 发 ACTION_STOP 会触发
+**ForegroundServiceDidNotStartInTimeException** 并**直接杀死进程** ——
+该分支只做拆除、从不调用 `startForeground()`，而系统要求经
+startForegroundService 启动的服务必须 5 秒内前台化。
+
+最终策略：`startService` + `runCatching`，被拒时走
+`CoreBridge.emergencyStop()` 兜底强制停内核。
+
+**实测验证**：
+| 项 | 结果 |
+|---|---|
+| 停止后 tun0 | `Device "tun0" does not exist` |
+| 停止后路由表 tun0 条数 | 0 |
+| 停止后服务记录 | 0 |
+| 进程 | 存活，**0 次崩溃** |
+| fake-ip 生效 | `[ICMP] --> 198.18.0.5 using fake ping echo` |
+| 域名解析 | `www.baidu.com` 0% 丢包 |
+
 ### ADR-022 — One-Tap 连接状态机与动态渲染（V2.0）
 
 - **状态**：已采纳（V2.0）
@@ -1530,6 +1603,7 @@ V1.4 ✅ 液态玻璃 + 连接控制台 — 完成  haze 玻璃 + 悬浮底栏 +
 V1.5 ✅ 节点策略面板 + 批量测速 — 完成  5 组 27 节点策略树 + 真实延迟矩阵 + 手动切换
 V1.6 ✅ 图标 + 深色模式 + 纯净发版 — 完成  Vector 图标 / 深色玻璃适配 / clean Release
 V2.0 ✅ One-Tap + 二层策略树 + 规则面板 — 完成  一键连接 / 真实二层节点选择 / 动态背景
+V2.0.1 ✅ VPN 拆除时序 + fake-ip DNS — 完成  停止失效/断网根因修复（ADR-023）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```

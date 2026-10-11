@@ -1,6 +1,7 @@
 package com.flexclash.android.core
 
 import android.content.Context
+import android.util.Log
 import com.flexclash.core.mobile.LogSink
 import com.flexclash.core.mobile.Mobile
 import com.flexclash.android.ui.model.TrafficSnapshot
@@ -97,6 +98,19 @@ private const val CONFIG_PROXY = "config.yaml"
     }
 
     
+    /**
+     * 紧急停止内核（供无法送达 Intent 时的兜底路径使用）。
+     *
+     * 用独立的作用域而非实例 [trafficScope]，因为调用方可能是
+     * `FlexVpnService` 的 companion object —— 那里拿不到服务实例。
+     */
+    fun emergencyStop() {
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { stop() }
+                .onFailure { Log.w("CoreBridge", "emergencyStop failed: ${it.message}") }
+        }
+    }
+
     /** 记录当前配置档，供 VPN 启动时直接加载。 */
     fun setActiveProfile(path: String?) {
         activeProfilePath = path

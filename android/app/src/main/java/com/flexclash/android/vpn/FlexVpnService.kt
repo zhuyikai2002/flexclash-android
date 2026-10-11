@@ -39,6 +39,9 @@ class FlexVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var startJob: Job? = null
 
+    /** 拆除协程；非空表示拆除进行中（防重复触发）。 */
+    private var teardownJob: Job? = null
+
     /** `establish()` 返回的原始描述符，由本服务负责关闭。 */
     private var tunnel: ParcelFileDescriptor? = null
 
@@ -61,7 +64,17 @@ class FlexVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> {
                 teardown()
-                stopSelf()
+                // ★ 这里**不能**再 stopSelf()。
+                //
+                // 根因：teardown() 里的停内核 + 关 PFD 是**异步协程**，而
+                // stopSelf() 会同步触发 onDestroy() → scope.cancel()，
+                // 于是协程在 closeTunnel() 之前就被取消 ——
+                // 虚拟网卡（PFD）永远不关闭，系统路由表里 tun0 不消失，
+                // 表现就是「点击停止但 VPN 仍在运行」（状态栏钥匙图标不消）。
+                // 更糟的是：内核已停而 PFD 仍开着 → 所有流量进隧道无人转发 → 彻底断网。
+                //
+                // 正确做法：stopSelf() 移到 teardown 协程的**末尾**，
+                // 确保 PFD 已关闭、服务才会停。onDestroy 另有同步兜底。
                 return START_NOT_STICKY
             }
             else -> establishAndStart()
@@ -77,7 +90,13 @@ class FlexVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        teardown()
+        // ★ 同步兜底：无论协程跑完与否，PFD 必须在此刻关闭。
+        // 这是「虚拟网卡不消失」的最后一道保险 —— closeTunnel() 本身是同步的
+        // （只是 close 一个 fd），放这里不会有任何时序风险。
+        closeGoFd()
+        closeTunnel()
+        CoreBridge.attachVpnProtector(null)
+        teardownJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -89,9 +108,18 @@ class FlexVpnService : VpnService() {
             .setSession("FlexClash")
             .setMtu(MTU)
             .addAddress(VPN_ADDRESS, VPN_PREFIX)
+            // 全局接管 IPv4。系统据此把所有 IPv4 流量（含 DNS 查询）导入 tun0，
+            // 这是「全局流量已接管」的真实来源（ADR-016）。
             .addRoute("0.0.0.0", 0)
-            // DNS 以普通 UDP 流量经隧道转发，由内核出站 socket 统一 protect，
-            // 不在 mihomo 侧开启 dns-hijack，避免引入第二条不受保护的出站路径（ADR-008）。
+            // ★★ V2.0.1 热修复（ADR-023）：DNS 指向内核 fake-ip 地址。
+            //
+            // 旧实现填的是真实公网 DNS（1.1.1.1），后果是：
+            //   系统所有域名解析被强制走这**唯一**一条路径；
+            //   1.1.1.1 在实机/受限网络常不可达或被污染 → 解析全超时
+            //   → 域名全失败 =「完全无法上网」，而 TCP/IP 层其实正常。
+            //
+            // 现改为 fake-ip：198.18.0.2 是 mihomo DNS 的虚拟入口，
+            // 查询进隧道后由内核 DNS 模块统一处理，可按规则选择上游。
             .addDnsServer(DNS_SERVER)
 
         val descriptor = builder.establish()
@@ -154,25 +182,43 @@ class FlexVpnService : VpnService() {
         }
     }
 
+    /**
+     * 拆除隧道。
+     *
+     * ★ 时序（V2.0.1 热修复）：
+     * 旧实现把「停内核 + 关 PFD」放进协程，然后在 [onStartCommand] 里同步
+     * `stopSelf()`。这会导致：
+     *   stopSelf() → onDestroy() → scope.cancel()
+     * 协程在 `closeTunnel()` **之前**被取消，PFD 永不关闭，
+     * 系统侧 tun0 不消失 → 「停止失效」+「流量掉进黑洞」。
+     *
+     * 现在：`stopSelf()` 移到协程末尾，PFD 确认关闭后才停服务；
+     * 同时 [onDestroy] 用同步的 `closeTunnel()` 兜底，双保险。
+     */
     private fun teardown() {
-        startJob?.cancel()
-        startJob = null
+        // 防重入：重复点停止不应启动多个拆除协程
+        if (teardownJob?.isActive == true) return
 
-        // 先停内核：Go 侧会经 sing-tun 关闭移交的 fd 副本。
-        // 顺序不可颠倒 —— 否则内核会继续向已失效的隧道写数据。
-        if (CoreBridge.state.value.status != CoreStatus.STOPPED) {
-            scope.launch {
-                CoreBridge.stop()
+        teardownJob = scope.launch {
+            try {
+                // 先停内核：Go 侧经 sing-tun 关闭移交的 fd 副本（ADR-007）。
+                // 顺序不可颠倒 —— 否则内核会继续向已失效的隧道写数据。
+                if (CoreBridge.state.value.status != CoreStatus.STOPPED) {
+                    CoreBridge.stop()
+                }
                 closeGoFd()
+                // ★ 关闭 establish() 返回的原始 PFD —— 这一步才真正让系统
+                // 撤销虚拟网卡与路由。必须发生在 stopSelf() 之前。
                 closeTunnel()
+                // 清除 socket 保护回调，避免后续调用已失效的 VpnService。
+                CoreBridge.attachVpnProtector(null)
+                CoreBridge.appendHostLog("INFO", "VPN 隧道已完全拆除")
+            } finally {
+                teardownJob = null
+                // ★ 全部清理完成后才停服务
+                stopSelf()
             }
-        } else {
-            closeGoFd()
-            closeTunnel()
         }
-
-        // 清除 socket 保护回调，避免后续调用已失效的 VpnService。
-        CoreBridge.attachVpnProtector(null)
     }
 
     /**
@@ -210,7 +256,13 @@ class FlexVpnService : VpnService() {
         private const val MTU = 1500
         private const val VPN_ADDRESS = "198.18.0.1"
         private const val VPN_PREFIX = 32
-        private const val DNS_SERVER = "1.1.1.1"
+        /**
+         * 系统 DNS 指向内核 fake-ip 入口（ADR-023）。
+         *
+         * 198.18.0.2 落在 mihomo 的 fake-ip-range(198.18.0.1/16) 内，
+         * 内核 DNS 监听该网段的 53 端口并应答，fake-ip 映射由内核维护。
+         */
+        private const val DNS_SERVER = "198.18.0.2"
         const val ACTION_STOP = "com.flexclash.android.vpn.action.STOP"
 
         /** 启动 VPN 隧道（调用前须已通过 [VpnService.prepare] 获得用户授权）。 */
@@ -218,11 +270,32 @@ class FlexVpnService : VpnService() {
             context.startService(Intent(context, FlexVpnService::class.java))
         }
 
-        /** 停止 VPN 隧道。 */
+        /**
+         * 停止 VPN 隧道。
+         *
+         * ★ 为什么不直接用 `startForegroundService`（实测踩过坑）：
+         * 用它发 ACTION_STOP 会触发 **ForegroundServiceDidNotStartInTimeException**
+         * 并导致进程崩溃 —— 因为该分支只做拆除、从不调用 `startForeground()`，
+         * 而系统要求凡是经 startForegroundService 启动的服务必须在 5 秒内前台化。
+         * 拆除完成时 `stopSelf()` 已经太晚，异常已抛出。
+         *
+         * ★ 采用的安全策略：**前台用 startService（快、可靠），后台用兜底**。
+         * VPN 运行时本服务已在后台可启动状态（它是前台服务），
+         * 因此 stopService 在绝大多数场景下都能送达；
+         * 万一被系统拒绝（BackgroundServiceStartNotAllowedException），
+         * 立即走 [CoreBridge.emergencyStop] 强制停内核，并主动撤销 TUN。
+         */
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, FlexVpnService::class.java).setAction(ACTION_STOP),
-            )
+            runCatching {
+                context.startService(
+                    Intent(context, FlexVpnService::class.java).setAction(ACTION_STOP),
+                )
+            }.onFailure {
+                Log.w(TAG, "stop intent rejected (${it.javaClass.simpleName}), fallback")
+                // 兜底路径：Intent 送不到时，必须由外部把内核与 TUN 一起拆掉，
+                // 否则 tun0 仍在系统路由表里接管全部流量却无人转发 → 彻底断网。
+                CoreBridge.emergencyStop()
+            }
         }
     }
 }

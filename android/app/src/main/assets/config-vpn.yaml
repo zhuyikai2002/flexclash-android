@@ -1,11 +1,18 @@
-# FlexClash TUN / VPN 模式配置（M5）
+# FlexClash TUN / VPN 模式配置（M5，V2.0.1 修订 DNS）
 #
 # 相对 mihomo 默认值的关键覆盖见蓝图 ADR-008：
 #   stack                : 默认 TunMips → 改 gvisor（工程以 -tags with_gvisor 编译）
 #   auto-route           : 默认 true → false（路由归 VpnService.Builder）
 #   auto-detect-interface: 默认 true → false（否则出站绑到 tun0，直接回环）
-#   dns-hijack           : 默认 ["0.0.0.0:53"] → []（DNS 走普通 UDP 隧道）
 #   inet6-address        : 默认 fdfe:… → []（Builder 未配 IPv6 路由）
+#
+# ★★ V2.0.1 热修复：DNS 改为内核 fake-ip（ADR-023）
+# 旧配置 `dns.enable: false` + Builder 的 `addDnsServer("1.1.1.1")` 是**致命组合**：
+#   1. 系统所有域名解析被强制走 1.1.1.1 这**唯一**一条路径；
+#   2. 1.1.1.1 在受限网络/实机环境常不可达或被污染 → 解析全部超时；
+#   3. DNS 挂了 = 域名全解析失败 = 「完全无法上网」，
+#      而 TCP/IP 层其实一切正常 —— 这正是实机反馈的现象。
+# 现改为：Builder 指向 fake-ip 地址 198.18.0.2，由内核 DNS 统一处理。
 mixed-port: 7890
 allow-lan: false
 bind-address: 127.0.0.1
@@ -24,11 +31,28 @@ tun:
   auto-route: false
   auto-detect-interface: false
   strict-route: false
-  dns-hijack: []
+  # ★ 必须劫持所有 DNS 查询（any:53），否则应用直接向 8.8.8.8 等真实 DNS
+  #   发出的查询会绕过 fake-ip 体系，导致 fake-ip 映射表与真实连接对不上。
+  #   这是 mihomo 官方 Android 客户端的标准做法。
+  dns-hijack:
+    - any:53
   inet6-address: []
   mtu: 1500
 
-# 保持关闭：DNS 由 VpnService 提供的 DNS 服务器经隧道转发，
-# 出站 socket 统一经 dialer.DefaultSocketHook 保护，避免第二条不受保护的路径。
+# ★ 内核 DNS：fake-ip 模式（ADR-023）
 dns:
-  enable: false
+  enable: true
+  # 监听在 TUN 地址上，由 Builder.addDnsServer("198.18.0.2") 指向它
+  listen: 0.0.0.0:53
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  # 上游解析：默认用国内 DNS（快、不污染）
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://223.5.5.5/dns-query
+    - https://120.53.53.53/dns-query
+  # false：解析请求不受代理规则影响，避免 DNS 与出站互相依赖形成死锁
+  respect-rules: false
