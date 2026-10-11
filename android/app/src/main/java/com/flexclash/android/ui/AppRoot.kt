@@ -41,6 +41,7 @@ fun AppRoot(
     logs: List<LogLine>,
     profiles: List<ProfileItem>,
     traffic: TrafficSnapshot?,
+    activeConnections: Int,
     uptime: String,
     onToggleCore: () -> Unit,
     onToggleVpn: () -> Unit,
@@ -112,6 +113,7 @@ fun AppRoot(
                 HomeScreen(
                     state = state,
                     traffic = traffic,
+                    activeConnections = activeConnections,
                     uptime = uptime,
                     onToggleCore = onToggleCore,
                     onToggleVpn = onToggleVpn,

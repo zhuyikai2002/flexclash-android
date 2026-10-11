@@ -43,6 +43,7 @@ import com.flexclash.android.ui.model.TrafficSnapshot
 fun HomeScreen(
     state: CoreState,
     traffic: TrafficSnapshot?,
+    activeConnections: Int,
     uptime: String,
     onToggleCore: () -> Unit,
     onToggleVpn: () -> Unit,
@@ -94,7 +95,7 @@ fun HomeScreen(
                     onClick = onToggleVpn,
                 )
 
-                TrafficCard(traffic = traffic)
+                TrafficCard(traffic = traffic, activeConnections = activeConnections)
             }
         }
     }

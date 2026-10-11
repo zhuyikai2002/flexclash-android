@@ -73,11 +73,16 @@ object CoreBridge {
     /** TUN 是否真正激活。与 `_state.vpn` 等价但独立，避免被 protector 注入提前改写。 */
     private var tunActive = false
 
-    /** 速率来源：external-controller 的 /traffic WebSocket（ADR-012/ADR-014）。 */
-    private val trafficSocket = TrafficWebSocketClient(
-        onSnapshot = { snapshot -> _traffic.value = snapshot },
-        onClosed = { /* 连接断开由状态流统一驱动重连 */ },
-    )
+    /** 数据来源：external-controller 的 /connections（ADR-014 降级方案）。 */
+    private val connectionMonitor = ConnectionMonitor { stats ->
+        _traffic.value = stats.traffic
+        _connectionCount.value = stats.activeCount
+    }
+
+    private val _connectionCount = MutableStateFlow(0)
+
+    /** 活跃连接数（来自 /connections 的连接数组长度）。 */
+    val connectionCount: StateFlow<Int> = _connectionCount.asStateFlow()
 
     /** 应用是否处于前台。退到后台即断开 WebSocket，避免空转耗电。 */
     @Volatile
@@ -118,7 +123,7 @@ object CoreBridge {
         _state.value = _state.value.copy(version = Mobile.version())
 
         // ★ 必须早于任何 Start / Reload：内核据此强绑 127.0.0.1:9090 并设置鉴权 secret。
-        trafficSocket.registerSecret()
+        connectionMonitor.registerSecret()
         observeTrafficLifecycle()
     }
 
@@ -138,13 +143,14 @@ object CoreBridge {
     }
 
     private fun openStream() {
-        if (trafficSocket.isConnected) return
-        trafficSocket.connect()
+        if (connectionMonitor.isConnected) return
+        connectionMonitor.connect()
     }
 
     private fun closeStream() {
-        trafficSocket.disconnect()
+        connectionMonitor.disconnect()
         _traffic.value = null
+        _connectionCount.value = 0
     }
 
     /** 由 FlexClashApp 的进程生命周期回调。 */

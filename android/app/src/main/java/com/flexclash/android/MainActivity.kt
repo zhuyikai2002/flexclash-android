@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
                 val state by CoreBridge.state.collectAsStateWithLifecycle()
                 val logs by CoreBridge.logs.collectAsStateWithLifecycle()
                 val traffic by CoreBridge.traffic.collectAsStateWithLifecycle()
+                val activeConns by CoreBridge.connectionCount.collectAsStateWithLifecycle()
                 val uptime by rememberUptime(state.status == CoreStatus.RUNNING)
 
                 val store = remember { ProfileStore(this@MainActivity) }
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
                     logs = logs,
                     profiles = profiles,
                     traffic = traffic,
+                    activeConnections = activeConns,
                     uptime = uptime,
                     onToggleCore = ::dispatchToggle,
                     onToggleVpn = ::dispatchVpn,

@@ -80,6 +80,9 @@ func start(homeDir string, configPath string, tunFd int) error {
 		log.Infoln("[flexclash] tun file descriptor injected: %d", tunFd)
 	}
 
+	// ★ 栈必须在 ApplyConfig 之前定死。
+	forceTunStack(cfg)
+
 	// force = true：强制按配置重建全部入站监听器。
 	executor.ApplyConfig(cfg, true)
 
@@ -176,6 +179,9 @@ func Reload(configPath string) (err error) {
 		log.Infoln("[flexclash] tun fd %d carried over across reload", gen.Tun.FileDescriptor)
 	}
 
+	// ★ 与 start 同款：栈与控制面都要重新钉死。
+	forceTunStack(cfg)
+
 	// force = true：重建入站监听，确保 mixed-port 等变更生效。
 	executor.ApplyConfig(cfg, true)
 
@@ -225,6 +231,20 @@ func SetControllerSecret(secret string) (err error) {
 // `external-controller: 0.0.0.0:9090` + `secret: ""`，从而在设备上开出一个
 // 无鉴权的完整控制 API（改配置、装外部控制器、切全局模式）。
 // 故地址恒为环回，secret 恒为宿主注入的随机 UUID。
+// forceTunStack 强制 TUN 栈为 system。
+//
+// ★ 时机极其重要：必须在 executor.ApplyConfig **之前**调用 ——
+// ApplyConfig 内部的 updateTun 会立刻按 cfg.General.Tun.Stack 建栈，
+// 之后再改字段已无济于事（实测：写在 ApplyConfig 之后，日志仍显示 gVisor）。
+//
+// 为什么选 system（实测 2026-10-11）：gVisor 栈下 mihomo v1.19.32 不喂入流量统计，
+// /traffic 恒返回 0；system 栈走内核 IP 栈，统计链路不同。
+//
+// 同理必须强制而非信任配置：订阅是不可信输入，不能让它把栈改回去。
+func forceTunStack(cfg *config.Config) {
+	cfg.General.Tun.Stack = constant.TunSystem
+}
+
 func forceController(cfg *config.Config) {
 	if cfg.Controller == nil {
 		cfg.Controller = &config.Controller{}
