@@ -16,8 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flexclash.android.ui.glass.GlassSpec
+import com.flexclash.android.ui.glass.GlassSurface
 import com.flexclash.android.ui.model.TrafficSnapshot
 import com.flexclash.android.ui.model.formatRate
 
@@ -38,21 +38,19 @@ import com.flexclash.android.ui.model.formatRate
  */
 @Composable
 fun StatusCard(
+    hazeState: dev.chrisbanes.haze.HazeState,
     running: Boolean,
     version: String,
     detail: String,
     modifier: Modifier = Modifier,
     onOpenLogs: () -> Unit = {},
 ) {
-    Card(
+    // ★ 用玻璃表面而非 MD3 Card：Card 自带不透明 containerColor，
+    // 会把身后的模糊彻底挡住 —— 首页此前"有颜色但没玻璃感"的直接原因。
+    GlassSurface(
+        hazeState = hazeState,
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (running) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        ),
+        spec = GlassSpec(tintAlpha = 0.20f, blurRadius = 28.dp),
     ) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -120,11 +118,16 @@ private fun MetaRow(label: String, value: String) {
  */
 @Composable
 fun TrafficCard(
+    hazeState: dev.chrisbanes.haze.HazeState,
     traffic: TrafficSnapshot?,
     activeConnections: Int,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.fillMaxWidth()) {
+    GlassSurface(
+        hazeState = hazeState,
+        modifier = modifier.fillMaxWidth(),
+        spec = GlassSpec(tintAlpha = 0.18f, blurRadius = 26.dp),
+    ) {
         Column(Modifier.padding(20.dp)) {
             Row(
                 Modifier.fillMaxWidth(),

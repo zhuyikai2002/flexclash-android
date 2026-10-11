@@ -215,7 +215,7 @@ fun GlassControlDeck(
 ) {
     GlassSurface(
         hazeState = hazeState,
-        spec = com.flexclash.android.ui.glass.GlassSpec(alpha = 0.30f),
+        spec = com.flexclash.android.ui.glass.GlassSpec(tintAlpha = 0.13f, blurRadius = 30.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
         PowerButton(

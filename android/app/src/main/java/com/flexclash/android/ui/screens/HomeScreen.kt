@@ -110,7 +110,7 @@ fun HomeScreen(
             // 运行状态卡
             GlassSurface(
                 hazeState = hazeState,
-                spec = GlassSpec(alpha = 0.30f),
+                spec = GlassSpec(tintAlpha = 0.13f, blurRadius = 30.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(20.dp)) {
@@ -157,7 +157,7 @@ fun HomeScreen(
             // 实时速率
             GlassSurface(
                 hazeState = hazeState,
-                spec = GlassSpec(alpha = 0.26f),
+                spec = GlassSpec(tintAlpha = 0.11f, blurRadius = 28.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(20.dp)) {

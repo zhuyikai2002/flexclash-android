@@ -27,7 +27,7 @@ fun ScreenHeader(
 ) {
     GlassSurface(
         hazeState = hazeState,
-        spec = GlassSpec(cornerRadius = 22.dp, alpha = 0.26f),
+        spec = GlassSpec(cornerRadius = 22.dp, tintAlpha = 0.12f, blurRadius = 28.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 13.dp)) {

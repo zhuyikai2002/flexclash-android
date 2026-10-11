@@ -103,7 +103,7 @@ fun ConnectionsScreen(
 private fun ConnectionCard(hazeState: HazeState, conn: Connection) {
     GlassSurface(
         hazeState = hazeState,
-        spec = GlassSpec(cornerRadius = 20.dp, alpha = 0.24f),
+        spec = GlassSpec(cornerRadius = 20.dp, tintAlpha = 0.10f, blurRadius = 26.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {

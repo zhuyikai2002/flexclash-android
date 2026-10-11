@@ -117,10 +117,16 @@ fun AppRoot(
     }
 
     Box(modifier.fillMaxSize()) {
-        // ── 背景：Mesh 渐变（玻璃可折射内容的来源）──
-        MeshGradientBackground {
-            // 整棵内容树作为 haze source，底栏据此采样真实滚动内容
-            Box(Modifier.fillMaxSize().hazeSourceOf(hazeState)) {
+        // ★ hazeSource 必须同时包住「Mesh 彩雾」与「滚动内容」。
+        //
+        // V1.4 首版的层级是 MeshGradientBackground { Box(hazeSource) { NavHost } }，
+        // 即彩雾落在 source **之外** —— 玻璃采样到的只有列表本身，
+        // 大片区域是透明空白，模糊无从发生，视觉上退化为半透明色板。
+        // 玻璃要折射的是「彩雾 + 内容」的合成结果，二者缺一不可。
+        //
+        // 底栏刻意留在 source **之外**：否则玻璃会采样到自身，形成反馈。
+        Box(Modifier.fillMaxSize().hazeSourceOf(hazeState)) {
+            MeshGradientBackground {
                 NavHost(
                     navController = navController,
                     startDestination = Destination.Home.route,
@@ -212,7 +218,7 @@ private fun FloatingGlassBar(
     ) {
         GlassSurface(
             hazeState = hazeState,
-            spec = GlassSpec(cornerRadius = GlassBar.cornerRadius, alpha = 0.30f),
+            spec = GlassSpec(cornerRadius = GlassBar.cornerRadius, tintAlpha = 0.15f, blurRadius = 32.dp),
             modifier = Modifier.fillMaxWidth().height(GlassBar.height),
         ) {
             Row(
