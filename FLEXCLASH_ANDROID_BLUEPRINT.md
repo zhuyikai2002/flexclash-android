@@ -1219,6 +1219,45 @@ Builder()
   - 背景必须有**柔和彩色渐变色块**（Mesh Gradient），否则毛玻璃没有可折射的内容，
     视觉上只是一块灰板 —— 这是玻璃效果能否"惊艳"的关键前提
 
+### ADR-020 — 液态玻璃的深色模式适配（V1.6）
+
+- **状态**：已采纳（V1.6）
+- **背景**：ADR-016/018 的玻璃配方全部基于**浅色背景**标定。深色模式下直接沿用会
+  出现两类问题：① 白色 tint 把玻璃提亮成灰板，通透感消失；② 浅色高频亮斑在深色背景上
+  变成刺眼的荧光块。
+- **核心洞察**：玻璃的三个参数在明暗两种背景下**最佳取值方向相反**，
+  无法用同一个 `Color.White.copy(alpha=…)` 表达，必须由配色驱动：
+
+| 参数 | 浅色 | 深色 | 理由 |
+|---|---|---|---|
+| tint | 白 0.13 | **黑 0.16** | 深色下要压暗而非提亮。**实测 0.28 会压成"深灰板"**，0.16 才透得出背后彩雾 |
+| blurRadius | 30dp | 32dp | 深色下对比度更低，需更大半径才看得出「揉开」 |
+| edgeHighlight | 白 0.50 | 白 0.34 | 深色下白色反光过亮会刺眼 |
+| specular | 白 0.26 | 白 0.16 | 压到「几乎察觉不到」的程度 |
+
+- **实现**：`GlassTuning` + `LocalGlassTuning`（`Theme.kt` 提供），
+  `GlassSurface` 通过 `FlexGlass.current` 读取 —— **UI 组件无需任何改动**，
+  深浅色自动切换（延续 ADR-011「抽象为接口」的思路）。
+- **Mesh 彩雾双色化**：
+  - 浅色：靛蓝 / 青碧 / 品红 / 琥珀 + 3 个高频亮斑（alpha 0.38~0.62）
+  - 深色：深靛蓝 `#1E3A8A` / 暗紫 `#4C1D95` / 暗青 `#0E7490` / 暗品红，
+    高频亮斑降到 **0.12~0.16**（只提供折射细节，不喧宾夺主）
+  - ⚠️ **深色绝不能用纯黑背景**：纯黑下模糊结果与背景完全一致，玻璃会彻底失去通透感。
+
+- **系统层配套（易漏）**：
+  - `themes.xml` 原硬编码 `android:Theme.Material.Light.NoActionBar` →
+    改为 `DeviceDefault.Light` + `values-night` 覆盖 `windowLightStatusBar=false`。
+    否则深色模式下状态栏图标仍是深色，在深色背景上直接「隐形」。
+  - ⚠️ 平台 `android.jar` 中**不存在** `Theme.DeviceDefault.DayNight`
+    （那是 AppCompat 的 DayNight 主题），必须用 `values-night` 资源限定符。
+  - `DarkScheme` 补齐 `background`/`surface`/`onSurface`——MD3 的 `darkColorScheme`
+    未显式指定时会回退 Material 默认深灰，与 Mesh 彩雾不协调。
+
+- **图标（V1.6 同批）**：纯 Vector 实现，`ic_launcher_foreground` 为网络拓扑
+  （中心枢纽 + 三卫星 + 连线），`ic_launcher_background` 为深色科技蓝渐变
+  （`#1E3A8A → #16255C → #0B1220`，经 `aapt:attr` 渐变）。
+  新增 `ic_launcher_round` 并在 Manifest 声明 `android:roundIcon`。
+
 ### ADR-019 — 节点策略树与批量测速方案
 
 - **状态**：已采纳（V1.5）
@@ -1395,6 +1434,7 @@ V1.2 ✅ 订阅与热切换   — 完成  Reload 热切换 + 事务性导入 + �
 V1.3 ✅ 正式发版       — 完成  全 3 ABI 内核 + Release APK
 V1.4 ✅ 液态玻璃 + 连接控制台 — 完成  haze 玻璃 + 悬浮底栏 + 实时连接追踪 + 视觉调优（ADR-018）
 V1.5 ✅ 节点策略面板 + 批量测速 — 完成  5 组 27 节点策略树 + 真实延迟矩阵 + 手动切换
+V1.6 ✅ 图标 + 深色模式 + 纯净发版 — 完成  Vector 图标 / 深色玻璃适配 / clean Release
 ```
 
 #### M5 验收记录（2026-10-10，API 36 模拟器arm64，debug 构建）

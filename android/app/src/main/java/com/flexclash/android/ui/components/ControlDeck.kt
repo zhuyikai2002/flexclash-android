@@ -52,7 +52,7 @@ fun PowerButton(
     val container by animateColorAsState(
         targetValue = when {
             busy -> MaterialTheme.colorScheme.surfaceVariant
-            running -> Color(0xFFD32F2F)
+            running -> Color(0xFF7A2E35)
             else -> MaterialTheme.colorScheme.primary
         },
         animationSpec = tween(durationMillis = 320),

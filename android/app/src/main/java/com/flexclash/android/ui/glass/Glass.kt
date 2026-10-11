@@ -1,6 +1,7 @@
 package com.flexclash.android.ui.glass
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.flexclash.android.ui.FlexGlass
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -30,16 +32,23 @@ import dev.chrisbanes.haze.hazeSource
 data class GlassSpec(
     val cornerRadius: Dp = 24.dp,
     /**
+     * 显式指定玻璃着色；null 表示跟随当前配色的 [GlassTuning]。
+     *
+     * 深色模式必须用半透明黑而非白色（见 [GlassTuning] 说明），
+     * 故此处的默认值改为 null 走CompositionLocal。
+     */
+    val tintOverride: Color? = null,
+    /**
      * HazeStyle 的着色浓度。
      *
      * ⚠️ 玻璃的颜色**只能**由它控制 —— 组件自身不得再叠背景色（见 [GlassSurface]）。
      * 上限 0.25：超过就成了一块白板，反而丢掉通透感。
      */
-    val tintAlpha: Float = 0.13f,
+    val tintAlpha: Float? = null,
     /** 切边描边宽度。0.5dp 足够画出反光，又不会显得像描了边框。 */
     val borderWidth: Dp = 0.5.dp,
     /** 描边最亮处（左上受光面）。 */
-    val edgeHighlight: Float = 0.50f,
+    val edgeHighlight: Float? = null,
     /** 是否启用真实背景模糊（haze）。 */
     val blurred: Boolean = true,
     /**
@@ -48,9 +57,11 @@ data class GlassSpec(
      * 18dp 实测完全出不来质感（肉眼只看到一块半透明色板）；
      * 24–32dp 才开始有 iOS 那种「背景被高斯揉开」的通透感。
      */
-    val blurRadius: Dp = 30.dp,
+    val blurRadius: Dp? = null,
     /** 极轻微的噪点，模拟玻璃表面的微观颗粒，消除数字渐变带来的塑料感。 */
     val noiseFactor: Float = 0.05f,
+    /** 顶部内高光强度；null 表示跟随当前配色。 */
+    val specular: Float? = null,
 )
 
 /**
@@ -88,6 +99,14 @@ fun GlassSurface(
     spec: GlassSpec = GlassSpec(),
     content: @Composable BoxScope.() -> Unit,
 ) {
+    // ★ 深浅色自动切换玻璃参数（V1.6）。
+    // 深色下 tint 必须是半透明黑 —— 用白色会把玻璃提亮成灰板，丢掉通透感。
+    val tuning = FlexGlass.current
+    val tint = spec.tintOverride ?: tuning.tint
+    val blur = spec.blurRadius ?: tuning.blurRadius
+    val edge = spec.edgeHighlight ?: tuning.edgeHighlight
+    val specular = spec.specular ?: tuning.specular
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(spec.cornerRadius))
@@ -96,9 +115,8 @@ fun GlassSurface(
                     Modifier.hazeEffect(
                         hazeState,
                         HazeStyle(
-                            // 白色低透明度着色：只提亮，不遮挡 —— 这是通透感的关键。
-                            tint = HazeTint(Color.White.copy(alpha = spec.tintAlpha)),
-                            blurRadius = spec.blurRadius,
+                            tint = HazeTint(tint),
+                            blurRadius = blur,
                             noiseFactor = spec.noiseFactor,
                         ),
                     )
@@ -107,8 +125,8 @@ fun GlassSurface(
                 },
             )
             // ★ 此处刻意不加 .background()：着色全部交给 HazeStyle.tint。
-            .glassSpecular()      // 顶部内高光：玻璃特有的「受光面」
-            .glassEdge(spec),
+            .glassSpecular(specular)
+            .glassEdge(edge, spec.borderWidth, spec.cornerRadius),
         content = content,
     )
 }
@@ -120,11 +138,11 @@ fun GlassSurface(
  * 关键特征，缺了它即使模糊到位也仍显"塑料"。
  * 用一条自上而下迅速衰减的白色渐变叠在模糊之上，仅覆盖顶部约 14%。
  */
-private fun Modifier.glassSpecular(): Modifier = drawBehind {
+private fun Modifier.glassSpecular(strength: Float): Modifier = drawBehind {
     drawRect(
         brush = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.26f),
-            0.5f to Color.White.copy(alpha = 0.06f),
+            0f to Color.White.copy(alpha = strength),
+            0.5f to Color.White.copy(alpha = strength * 0.23f),
             1f to Color.Transparent,
             startY = 0f,
             endY = size.height * 0.14f,
@@ -139,17 +157,21 @@ private fun Modifier.glassSpecular(): Modifier = drawBehind {
  * 左上受光面最亮 → 右下背光面最暗，中段近乎透明。
  * 宽度仅 0.5dp —— 画粗了就成了「给卡片描了个框」，反而破坏通透感。
  */
-private fun Modifier.glassEdge(spec: GlassSpec): Modifier = drawBehind {
-    val radius = spec.cornerRadius.toPx()
-    val w = spec.borderWidth.toPx()
+private fun Modifier.glassEdge(
+    highlight: Float,
+    borderWidth: Dp,
+    cornerRadius: Dp,
+): Modifier = drawBehind {
+    val radius = cornerRadius.toPx()
+    val w = borderWidth.toPx()
     if (w <= 0f) return@drawBehind
 
     drawRoundRect(
         brush = Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = spec.edgeHighlight),
-                Color.White.copy(alpha = spec.edgeHighlight * 0.18f),
-                Color.White.copy(alpha = spec.edgeHighlight * 0.55f),
+                Color.White.copy(alpha = highlight),
+                Color.White.copy(alpha = highlight * 0.18f),
+                Color.White.copy(alpha = highlight * 0.55f),
             ),
             start = Offset(0f, 0f),
             end = Offset(size.width, size.height),
@@ -175,62 +197,122 @@ fun MeshGradientBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    // ★ 深浅色两套彩雾（V1.6）。深色下**绝不能**沿用浅色的亮斑 ——
+    // 那些高饱和亮斑在深色背景上会变成刺眼的"荧光块"，
+    // 且会把玻璃的通透感彻底破坏。改为深邃靛蓝/暗紫 + 极暗的折射细节。
+    val dark = isSystemInDarkTheme()
+    val blobs = if (dark) darkBlobs() else lightBlobs()
+
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .drawBehind {
-                    val w = size.width
-                    val h = size.height
-                    val blobs = listOf(
-                        // 左上 靛蓝（主色块）
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF3D5AFE).copy(alpha = 0.62f), Color.Transparent),
-                            center = Offset(w * 0.14f, h * 0.08f),
-                            radius = w * 0.68f,
-                        ),
-                        // 右上 青碧
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF00E5C7).copy(alpha = 0.46f), Color.Transparent),
-                            center = Offset(w * 0.94f, h * 0.22f),
-                            radius = w * 0.60f,
-                        ),
-                        // 左下 品红
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFFFF4D9D).copy(alpha = 0.42f), Color.Transparent),
-                            center = Offset(w * 0.04f, h * 0.80f),
-                            radius = w * 0.64f,
-                        ),
-                        // 右下 琥珀
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFB300).copy(alpha = 0.38f), Color.Transparent),
-                            center = Offset(w * 0.88f, h * 0.94f),
-                            radius = w * 0.58f),
-                        // ★ 高频细节：玻璃要「看得见模糊」，背后必须有锐利结构。
-                        // 大半径渐变本身是平滑的，模糊它等于什么都没做 ——
-                        // 这几个小半径亮斑提供了折射时能被揉开的细节。
-                        Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.50f), Color.Transparent),
-                            center = Offset(w * 0.32f, h * 0.36f),
-                            radius = w * 0.10f,
-                        ),
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF7C4DFF).copy(alpha = 0.55f), Color.Transparent),
-                            center = Offset(w * 0.70f, h * 0.52f),
-                            radius = w * 0.08f,
-                        ),
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF00E5C7).copy(alpha = 0.50f), Color.Transparent),
-                            center = Offset(w * 0.18f, h * 0.62f),
-                            radius = w * 0.07f,
-                        ),
-                    )
                     blobs.forEach { drawRect(it) }
                 },
         )
         content()
     }
+}
+
+/** 浅色彩雾：明亮、高饱和。 */
+/** 画布宽高比基准；彩雾按比例分布，手机与平板视觉一致。 */
+private const val CANVAS_W = 1080f
+private const val CANVAS_H = 2400f
+
+private fun lightBlobs(): List<Brush> {
+    val w = CANVAS_W to CANVAS_H
+    return listOf(
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF3D5AFE).copy(alpha = 0.62f), Color.Transparent),
+            center = Offset(w.first * 0.14f, w.second * 0.08f),
+            radius = w.first * 0.68f,
+        ),
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF00E5C7).copy(alpha = 0.46f), Color.Transparent),
+            center = Offset(w.first * 0.94f, w.second * 0.22f),
+            radius = w.first * 0.60f,
+        ),
+        Brush.radialGradient(
+            colors = listOf(Color(0xFFFF4D9D).copy(alpha = 0.42f), Color.Transparent),
+            center = Offset(w.first * 0.04f, w.second * 0.80f),
+            radius = w.first * 0.64f,
+        ),
+        Brush.radialGradient(
+            colors = listOf(Color(0xFFFFB300).copy(alpha = 0.38f), Color.Transparent),
+            center = Offset(w.first * 0.88f, w.second * 0.94f),
+            radius = w.first * 0.58f),
+        // 高频细节：玻璃要「看得见模糊」，背后必须有锐利结构（ADR-018 ③）
+        Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.50f), Color.Transparent),
+            center = Offset(w.first * 0.32f, w.second * 0.36f),
+            radius = w.first * 0.10f,
+        ),
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF7C4DFF).copy(alpha = 0.55f), Color.Transparent),
+            center = Offset(w.first * 0.70f, w.second * 0.52f),
+            radius = w.first * 0.08f,
+        ),
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF00E5C7).copy(alpha = 0.50f), Color.Transparent),
+            center = Offset(w.first * 0.18f, w.second * 0.62f),
+            radius = w.first * 0.07f,
+        ),
+    )
+}
+
+/**
+ * 深色彩雾：深邃靛蓝 / 暗紫 / 极暗青。
+ *
+ * 关键取舍：
+ * 1. **不用纯黑**——纯黑背景下模糊结果与背景完全一致，玻璃会失去通透感；
+ * 2. 高频亮斑降到 0.10~0.18 alpha，只提供「折射细节」而不喧宾夺主；
+ * 3. 色相整体偏冷偏暗，与深色 ColorScheme 的 onSurface(#E6EAF6) 形成对比。
+ */
+private fun darkBlobs(): List<Brush> {
+    val w = CANVAS_W to CANVAS_H
+    return listOf(
+        // 左上 深靛蓝
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF1E3A8A).copy(alpha = 0.55f), Color.Transparent),
+            center = Offset(w.first * 0.14f, w.second * 0.08f),
+            radius = w.first * 0.68f,
+        ),
+        // 右上 暗紫
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF4C1D95).copy(alpha = 0.42f), Color.Transparent),
+            center = Offset(w.first * 0.94f, w.second * 0.22f),
+            radius = w.first * 0.60f,
+        ),
+        // 左下 暗青
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF0E7490).copy(alpha = 0.34f), Color.Transparent),
+            center = Offset(w.first * 0.04f, w.second * 0.80f),
+            radius = w.first * 0.64f,
+        ),
+        // 右下 品红余韵（暗）
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF9D174D).copy(alpha = 0.28f), Color.Transparent),
+            center = Offset(w.first * 0.88f, w.second * 0.94f),
+            radius = w.first * 0.58f),
+        // ★ 高频折射细节：极暗，只在模糊时提供"揉开"的质感
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF60A5FA).copy(alpha = 0.16f), Color.Transparent),
+            center = Offset(w.first * 0.32f, w.second * 0.36f),
+            radius = w.first * 0.10f,
+        ),
+        Brush.radialGradient(
+            colors = listOf(Color(0xFFA78BFA).copy(alpha = 0.14f), Color.Transparent),
+            center = Offset(w.first * 0.70f, w.second * 0.52f),
+            radius = w.first * 0.08f,
+        ),
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF22D3EE).copy(alpha = 0.12f), Color.Transparent),
+            center = Offset(w.first * 0.18f, w.second * 0.62f),
+            radius = w.first * 0.07f,
+        ),
+    )
 }
 
 /**
