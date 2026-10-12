@@ -57,6 +57,76 @@ func HeldFD() int {
 	return int(heldFD)
 }
 
+// ensureConfigRoots 补齐 config.Config 的全部根指针（ADR-028）。
+//
+// # 为什么必须存在
+//
+// `config.Config` 的多数根字段是**指针**：
+//
+//	type Config struct {
+//	    General      *General   // ← nil 解引用就是本次 panic 的原因
+//	    Controller   *Controller
+//	    DNS          *DNS
+//	    Profile      *Profile
+//	    ...
+//	}
+//
+// 而 `Tun` 是**值类型**，嵌在 `Inbound` 里：
+//
+//	type Inbound struct { ...; Tun LC.Tun; ... }
+//
+// 所以 V2.0.4 那句`cfg.General.Tun.Enable = true`
+// 解引用的其实是 `cfg.General` 本身。
+//
+// 已核验 mihomo v1.19.32：config.go 中**没有任何 `General:` 初始化**，
+// 只有 YAML 映射命中对应字段时才填充。
+// 当用户导入的 YAML 不含任何顶层字段时，`ParseWithPath` **成功返回**，
+// 但 `cfg.General` 为 nil → 进入ApplyConfig 前就已 panic：
+//
+//	StartWithTun panic: runtime error: invalid memory address or nil pointer dereference
+//
+// # 为什么用零值而不是报错
+//
+// 极简配置本身未必是错误输入（用户手写 YAML 时很常见）。
+// 补一份零值后内核按默认行为运行（DIRECT 模式、无 tun），
+// 好过让不受信输入把整个进程带崩 —— 宿主的 VPN 隧道会随之失联。
+//
+// # 调用时机
+//
+// 在**任何** cfg 字段访问之前：`start`、`Reload`、`forceController`。
+func ensureConfigRoots(cfg *config.Config) {
+	if cfg == nil {
+		// 理论上不会发生（调用前都有 ParseWithPath 校验），
+		// 但 panic 发生在不受信输入路径上，代价远高于多判一次。
+		return
+	}
+	if cfg.General == nil {
+		cfg.General = &config.General{}
+		log.Warnln("[flexclash] config has no top-level section; General initialized to zero value")
+	}
+	if cfg.DNS == nil {
+		cfg.DNS = &config.DNS{}
+	}
+	if cfg.Controller == nil {
+		cfg.Controller = &config.Controller{}
+	}
+	if cfg.Profile == nil {
+		cfg.Profile = &config.Profile{}
+	}
+	if cfg.Experimental == nil {
+		cfg.Experimental = &config.Experimental{}
+	}
+	if cfg.IPTables == nil {
+		cfg.IPTables = &config.IPTables{}
+	}
+	if cfg.NTP == nil {
+		cfg.NTP = &config.NTP{}
+	}
+	if cfg.TLS == nil {
+		cfg.TLS = &config.TLS{}
+	}
+}
+
 // Start 初始化并启动 / 热重载 Mihomo 内核。
 //
 //	homeDir   Android 沙盒绝对路径，必须来自 context.filesDir.absolutePath
@@ -103,6 +173,10 @@ func start(homeDir string, configPath string, tunFd int) error {
 	if perr != nil {
 		return fmt.Errorf("parse config %s: %w", configPath, perr)
 	}
+
+	// ★★ ADR-028：解析成功 ≠ 结构完整。极简配置会让 General 等根指针为 nil，
+	// 后续任何字段访问都会 panic。必须在**第一次访问 cfg 之前**补齐。
+	ensureConfigRoots(cfg)
 
 	if tunFd > 0 {
 		// 注入 VpnService 建立的 fd。
@@ -218,6 +292,10 @@ func Reload(configPath string) (err error) {
 		return fmt.Errorf("parse config %s: %w", configPath, perr)
 	}
 
+	// ★★ ADR-028：与 start 同一理由 —— 导入的是用户手写配置，
+	// Reload 是三条通道共同的落盘后校验路径，同样可能拿到空壳配置。
+	ensureConfigRoots(cfg)
+
 	// ★ 关键：继承当前运行中的 TUN 状态，否则热切换会拆掉隧道。
 	//
 	// 原因：ApplyConfig 内部无条件调用 updateTun(cfg.General)（executor.go:108）。
@@ -315,6 +393,11 @@ func SetControllerSecret(secret string) (err error) {
 // 无鉴权的完整控制 API（改配置、装外部控制器、切全局模式）。
 // 故地址恒为环回，secret 恒为宿主注入的随机 UUID。
 func forceController(cfg *config.Config) {
+	// ★★ ADR-028：cfg 本身为 nil 时不能解引用 —— 原实现只判了 cfg.Controller，
+	// 若 cfg 为 nil，`cfg.Controller` 这一步就已经 panic。
+	if cfg == nil {
+		return
+	}
 	if cfg.Controller == nil {
 		cfg.Controller = &config.Controller{}
 	}

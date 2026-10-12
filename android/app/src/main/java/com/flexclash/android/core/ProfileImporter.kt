@@ -100,6 +100,21 @@ object ProfileImporter {
      * @return 净化后的字节数（用于 `downloaded` 统计）
      */
     private fun sanitizeAndWrite(context: Context, raw: String, dest: File): Long {
+        // ★★ ADR-028：空内容拦截 —— 三通道唯一出口的最后一道闸。
+        //
+        // SAF 在权限/URI 状态异常时，`openInputStream` 可能返回空流或直接抛异常，
+        // 产出一份 0 字节内容。若直接落盘，内核会 `ParseWithPath` 出一个
+        // **结构完整但字段全空**的配置 → `cfg.General == nil`
+        // → `StartWithTun panic: nil pointer dereference`（ADR-028）。
+        //
+        // 注意：只有「空白/空内容」在这里拦截；**语法错误不在此拦**，
+        // 交给内核 Reload 回传原因，保持三条通道的错误语义一致。
+        if (raw.isBlank()) {
+            Log.w(TAG, "[Probe] 空配置被拦截（${raw.length} 字符），未落盘")
+            CoreBridge.appendHostLog("WARN", "配置内容为空，未导入")
+            error("导入失败：配置内容为空或无法读取文件")
+        }
+
         _importState.value = ImportState.Processing
         val sanitized = ConfigSanitizer.sanitize(raw, context.filesDir)
         val bytes = sanitized.text.toByteArray(Charsets.UTF_8)

@@ -13,7 +13,7 @@
 
 > **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
 > **状态**：🟢 **V1.0 STABLE（封板）**
-> **版本**：v2.2.0 — 分应用代理 + 快捷磁贴（Daily Driver 形态）
+> **版本**：v2.2.1 — 极简配置 nil 防御（不受信输入加固）
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
@@ -1266,6 +1266,66 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-028 — 极简配置的 nil 防御与空内容拦截（V2.2.1）
+
+- **状态**：已采纳（V2.2.1 紧急热修复）
+- **症状**：导入高度精简的本地 YAML 后点连接，抛
+  `StartWithTun panic: runtime error: invalid memory address or nil pointer dereference`。
+
+#### 根因（已核验 mihomo v1.19.32 源码）
+
+`config.Config` 的字段类型（`config/config.go`）：
+
+```go
+type Config struct {
+	General      *General   // ★ 指针
+	Controller   *Controller
+	Experimental *Experimental
+	IPTables     *IPTables
+	NTP          *NTP
+	DNS          *DNS
+	Profile      *Profile
+	TLS          *TLS
+	...
+}
+```
+
+而 `Tun` 是 **值类型**，嵌在 `Inbound` 里：
+
+```go
+type Inbound struct { ...; Tun LC.Tun; ... }
+```
+
+★ **因此 V2.0.4 的 `cfg.General.Tun.Enable = true` 并不是在解引用 `Tun` 指针，
+而是在解引用 `cfg.General` 本身。** 核验 `config.go` 中**不存在任何 `General:` 初始化**——
+只有 `defaultRawConfig` 走 YAML 映射时才填充它。
+当用户导入的 YAML **不含任何顶层字段**（甚至只有一个空map）时，
+`ParseWithPath` 能成功返回，但 `cfg.General` 为 `nil` → panic。
+
+这正是「不受信用户输入」的经典场景：配置语法合法 ≠ 结构完整。
+
+#### 决策：所有父级指针访问前强制补齐
+
+新增 `ensureConfigRoots(cfg)`，在**任何** `cfg` 字段访问之前调用
+（`start`、`Reload`、`forceController` 三处）：
+
+| 字段 | 缺失后果 |
+|---|---|
+| `General` | ★ 本次 panic 的直接原因 |
+| `DNS` | 后续 DNS 模块初始化崩溃 |
+| `Controller` | `forceController` 赋值 panic |
+| `Profile` | geodata 路径解析 panic |
+
+宁可注入一份零值默认（内核会按默认值走），也不让不受信输入把进程带崩。
+
+#### 双层防御：Kotlin 侧空内容拦截
+
+`ProfileImporter.sanitizeAndWrite` 是三通道唯一出口，
+在此处拦截 `isBlank()` —— SAF 返回空 URI /权限异常时 `openInputStream`
+可能返回空流或抛异常，产出一份 0 字节内容。若直接落盘，
+内核会解析出一个 `General == nil` 的配置 → 同样的 panic。
+**内核防御是最后一道，不能没有。**
+
 ### ADR-027 — 分应用代理与快捷磁贴（V2.2）
 
 - **状态**：已采纳（V2.2）
@@ -1806,6 +1866,7 @@ V2.0.3 ✅ 订阅 YAML 净化器 — 完成  netlink 禁令与Scoped Storage 路
 V2.0.4 ✅ TUN 状态强制继承 + 净化器补漏 — 完成  fd 移交即启隧道 / 正则去行锚（ADR-025）
 V2.1 ✅ 导入进度 + 本地文件 + 手写配置 — 完成  三通道净化网关（ADR-026）
 V2.2 ✅ 分应用代理 + 快捷磁贴 — 完成  黑名单分流 / Tile 与 One-Tap 状态同步（ADR-027）
+V2.2.1 ✅ 极简配置 nil 防御 — 完成  Config 根指针补齐 + 空内容拦截（ADR-028）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```
