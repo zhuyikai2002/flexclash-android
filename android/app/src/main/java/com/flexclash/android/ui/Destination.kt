@@ -30,6 +30,7 @@ sealed class Destination(val route: String) {
     data object SplitTunnel : Destination("split-tunnel")
     data object Settings : Destination("settings")
     data object Logs : Destination("logs")
+    data object CoreLogs : Destination("core-logs")
 }
 
 /** 底部导航栏配置。 */

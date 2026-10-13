@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,11 +49,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.flexclash.android.core.Connection
+import com.flexclash.android.core.CoreLogLine
 import com.flexclash.android.core.CoreState
 import com.flexclash.android.core.CoreStatus
 import com.flexclash.android.core.LogLine
 import com.flexclash.android.core.ProxyGroup
 import com.flexclash.android.core.RuleItem
+import com.flexclash.android.ui.model.TrafficSnapshot
 import com.flexclash.android.ui.glass.GlassSpec
 import com.flexclash.android.ui.glass.GlassSurface
 import com.flexclash.android.ui.glass.MeshGradientBackground
@@ -60,6 +63,7 @@ import com.flexclash.android.ui.glass.hazeSourceOf
 import com.flexclash.android.core.MemoryUsage
 import com.flexclash.android.core.ProfileImporter
 import com.flexclash.android.ui.screens.ConnectionsScreen
+import com.flexclash.android.ui.screens.CoreLogsScreen
 import com.flexclash.android.ui.screens.HomeScreen
 import com.flexclash.android.ui.screens.LogsScreen
 import com.flexclash.android.ui.screens.ProfileItem
@@ -116,6 +120,15 @@ fun AppRoot(
     onTestGroup: (ProxyGroup) -> Unit,
     onToggleConnection: () -> Unit,
     onClearLogs: () -> Unit,
+    // ── V2.3（ADR-033）──
+    onCoreLogsVisibleChange: (Boolean) -> Unit,
+    // ── 内核日志（ADR-033）──
+    coreLogs: List<CoreLogLine>,
+    coreLogLevel: String,
+    onCoreLogLevelChange: (String) -> Unit,
+    onClearCoreLogs: () -> Unit,
+    traffic: TrafficSnapshot?,
+    trafficHistory: List<Long>,
     onForceGC: () -> Unit,
     importBusy: Boolean,
     importState: ProfileImporter.ImportState,
@@ -169,6 +182,8 @@ fun AppRoot(
                             uptime = uptime,
                             onToggleConnection = onToggleConnection,
                             onOpenLogs = { navController.navigate(Destination.Logs.route) },
+                            traffic = traffic,
+                            trafficHistory = trafficHistory,
                         )
                     }
 
@@ -222,6 +237,28 @@ fun AppRoot(
                             onOpenSplitTunnel = {
                                 navController.navigate(Destination.SplitTunnel.route)
                             },
+                            // 导航由 AppRoot 内部的 navController 完成
+                            onOpenCoreLogs = {
+                                navController.navigate(Destination.CoreLogs.route)
+                            },
+                        )
+                    }
+
+                    // 内核日志（ADR-033）：数据源是 mihomo /logs WebSocket，
+                    // 与上面的宿主日志（appendHostLog）完全不同，故独立路由。
+                    composable(Destination.CoreLogs.route) {
+                        // ★ 订阅生命周期绑定路由可见性（ADR-033）：
+                        // 进入才建立，离开立即关闭 —— /logs 是永不结束的无限流。
+                        DisposableEffect(Unit) {
+                            onCoreLogsVisibleChange(true)
+                            onDispose { onCoreLogsVisibleChange(false) }
+                        }
+                        CoreLogsScreen(
+                            lines = coreLogs,
+                            level = coreLogLevel,
+                            onLevelChange = onCoreLogLevelChange,
+                            onClear = onClearCoreLogs,
+                            onBack = { navController.popBackStack() },
                         )
                     }
 

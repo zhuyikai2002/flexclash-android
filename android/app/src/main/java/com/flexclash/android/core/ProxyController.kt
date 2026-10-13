@@ -25,6 +25,15 @@ import kotlinx.coroutines.launch
 class ProxyController(
     private val client: ProxyClient,
 ) {
+    /**
+     * 底层 [ProxyClient]（ADR-033）。
+     *
+     * 供需要**自行管理生命周期**的订阅使用 —— 本类内部的订阅
+     * （策略树、测速、内存）都随内核启停自动收放；但内核日志这种
+     * 「只在某个页面可见时才需要」的流，句柄必须由页面侧持有与关闭，
+     * 不能塞进本类（否则离开页面仍会继续收日志，白耗电与内存）。
+     */
+    val rawClient: ProxyClient get() = client
 
     /** 独立于应用生命周期的作用域：测速不应因某个界面销毁而中断。 */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

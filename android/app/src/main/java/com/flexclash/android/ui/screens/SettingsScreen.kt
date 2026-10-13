@@ -39,6 +39,7 @@ fun SettingsScreen(
     state: CoreState,
     onForceGC: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
+    onOpenCoreLogs: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -85,6 +86,21 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("配置分应用代理")
+                    }
+                }
+
+                SectionLabel("内核诊断（V2.3）")
+                InfoCard {
+                    SettingRow(
+                        title = "内核日志",
+                        subtitle = "实时订阅 mihomo 内核日志流（debug/info/warn/error）",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenCoreLogs,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("打开内核日志控制台")
                     }
                 }
 

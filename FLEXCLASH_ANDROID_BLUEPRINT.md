@@ -13,7 +13,7 @@
 
 > **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
 > **状态**：🟢 **V1.0 STABLE（封板）**
-> **版本**：v2.2.5 — auto-redirect 强校验冲突闭环（ADR-032）
+> **版本**：v2.3.0 — 控制面三面板（测速 / 流量 / 内核日志）
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
@@ -1266,6 +1266,52 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-033 — 控制面三面板：测速 / 流量 / 日志（V2.3）
+
+- **状态**：已采纳（V2.3）
+- **目标**：借ADR-016 已开放的 External Controller（`127.0.0.1:9090` +随机 secret）
+  补齐商业级客户端的三块核心面板。
+
+#### 复用既有控制面基础设施（不新建 HTTP 栈）
+
+V2.2 已经具备全部前置能力，**沿用而非另起炉灶**：
+
+| 已有 | 位置 | 复用方式 |
+|---|---|---|
+| `BASE` / `WS_BASE` / `TEST_URL` / `TIMEOUT_MS` | `ProxyClient` companion | 直接用 |
+| REST + Bearer/token 鉴权 | `ProxyClient.request` | 新增方法同款 |
+| WebSocket 长连接模式 | `subscribeMemory` | 照抄其生命周期处理 |
+| `Semaphore(8)` 批量限流 | `ProxyClient.gate` | 测速沿用 |
+| secret 注入 | `ConnectionWsClient.secret` | 经 `secretProvider()` 拿 |
+
+#### ★ 三条 WebSocket 的共同陷阱（ADR-016 血泪）
+
+mihomo 的 `/traffic`、`/logs`、`/memory` **都不是查询端点，而是每秒 flush 的无限流**
+（内部 `for range tick.C` 永不退出）。
+
+若用普通 GET：响应体**永不结束** → OkHttp `readTimeout` **救不了**
+（因为连接一直在正常传输数据，「读超时」条件根本不成立）
+→ 实测曾把 `fetchMemory()` 永久阻塞并占死整个连接池。
+
+**因此三条流一律用 WebSocket**，且 `readTimeout(0)`。
+
+#### 生命周期纪律（用户明确要求）
+
+所有订阅返回 `WebSocket` 句柄，**由调用方在生命周期结束时 `cancel()`**：
+- Compose 侧用 `DisposableEffect` / `rememberCoroutineScope` 的 `Job.cancel()`；
+- 绝不把订阅藏在 `LaunchedEffect` 里而不管句柄。
+
+#### 面板设计
+
+| 面板 | 端点 | 落点 |
+|---|---|---|
+| 节点测速 | `GET /proxies/{name}/delay` | 节点页：每卡显示延迟 + 全组闪电 FAB |
+| 流量大盘 | `ws://…/traffic` | 首页：上/下行速率 + Canvas Sparkline |
+| 内核日志 | `ws://…/logs?level=` | 设置入口 →全屏控制台，等宽字体+分级配色 |
+
+延迟配色：`<200ms` 绿 / `200-500ms` 橙 / `>500ms` ���Timeout` 红。
+日志配色：Info / Warn / Error 三级，纯黑背景 + `FontFamily.Monospace`。
+
 ### ADR-032 — auto-redirect 与 auto-route 的强校验冲突（V2.2.5）
 
 - **状态**：已采纳（V2.2.5 终极闭环）
@@ -2093,6 +2139,8 @@ V2.2.2 ✅ 相对路径 provider 净化 — 完成  ./rules 路径重写（ADR-0
 V2.2.3 ✅ 上游 sing_tun nil 防御 — 完成  堵住 8 条 panic 路径（ADR-030）
 V2.2.4 ✅ 本地补丁上游 nil 崩溃 — 完成  replace + 3 处判空（ADR-031）
 V2.2.5 ✅ auto-redirect 强校验冲突 — 完成  Go+Kotlin 双侧阻断（ADR-032）
+V2.3 ✅ 控制面三面板 — 完成  测速沿用 + 流量大盘 + 内核日志（ADR-033）
+     ⚠️ 其中节点测速在 V2.2 已完整实现（ADR-019），本轮**未重写**，仅补流量与日志
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```

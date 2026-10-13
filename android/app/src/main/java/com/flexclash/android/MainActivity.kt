@@ -1,5 +1,10 @@
 package com.flexclash.android
 
+import androidx.compose.runtime.mutableStateListOf
+import com.flexclash.android.core.CoreLogLine
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -54,6 +59,13 @@ object VpnConsent {
     const val EXTRA = "flexclash.needs_vpn_consent"
 }
 
+/**
+ * 内核日志保留上限（ADR-033）。
+ *
+ * 500 行足够回溯近期事件，又不会因为长时间开着控制台把内存吃满。
+ */
+private const val MAX_CORE_LOG_LINES = 500
+
 class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
@@ -88,6 +100,61 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    /**
+     * 内核日志订阅（ADR-033）。
+     *
+     * ★ 生命周期纪律：日志只在 [coreLogsVisible] 为 true 时建立，
+     * 离开页面立即 [WebSocket.cancel] —— mihomo 的 `/logs` 是**永不结束**的
+     * 无限流，若不关闭会一直占着一条连接与一个后台读取协程。
+     *
+     * 用 Activity 字段而非 Composable 局部变量：Activity 生命周期更长，
+     * 句柄能可靠地跨重组存活，且 onDestroy 时能兜底关闭。
+     */
+    private var coreLogSocket: okhttp3.WebSocket? = null
+    private var coreLogsVisible = false
+    private val _coreLogs = MutableStateFlow<List<CoreLogLine>>(emptyList())
+    private val coreLogs: StateFlow<List<CoreLogLine>> = _coreLogs.asStateFlow()
+    private val _coreLogLevel = MutableStateFlow("info")
+
+    /** 日志上限：防止长时间开着控制台把内存吃满。 */
+    private fun appendCoreLog(line: CoreLogLine) {
+        val next = _coreLogs.value + line
+        _coreLogs.value = if (next.size > MAX_CORE_LOG_LINES) {
+            next.takeLast(MAX_CORE_LOG_LINES)
+        } else {
+            next
+        }
+    }
+
+    /**
+     * 切换日志页可见性 —— 可见才订阅，离开必关闭（ADR-033）。
+     *
+     * 级别变化时也要重订阅：level 是**服务端过滤参数**，
+     * 写进 URL，不重连改不了。
+     */
+    private fun setCoreLogsVisible(visible: Boolean, level: String = _coreLogLevel.value) {
+        coreLogsVisible = visible
+        _coreLogLevel.value = level
+        // 先关旧的，避免重复订阅造成日志翻倍
+        runCatching { coreLogSocket?.cancel() }
+        coreLogSocket = null
+        if (!visible) return
+        coreLogSocket = CoreBridge.proxyController.rawClient.subscribeLogs(level) { line ->
+            appendCoreLog(line)
+        }
+    }
+
+    private fun clearCoreLogs() {
+        _coreLogs.value = emptyList()
+    }
+
+    override fun onDestroy() {
+        // ★ 兜底：Activity 销毁时务必关闭，否则连接泄漏
+        runCatching { coreLogSocket?.cancel() }
+        coreLogSocket = null
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -108,6 +175,19 @@ class MainActivity : ComponentActivity() {
                 val proxyDelays by CoreBridge.proxyController.delays.collectAsStateWithLifecycle()
                 val proxyTesting by CoreBridge.proxyController.testing.collectAsStateWithLifecycle()
                 val uptime by rememberUptime(state.status == CoreStatus.RUNNING)
+                // ── V2.3 控制面三面板（ADR-033）──
+                val traffic by CoreBridge.traffic.collectAsStateWithLifecycle()
+                val coreLogsFlow by coreLogs.collectAsStateWithLifecycle()
+                val coreLogLevel by _coreLogLevel.collectAsStateWithLifecycle()
+                // 网速历史：每次快照追加，保留最近 48 点（Sparkline 窗口）
+                val trafficHistory = remember { mutableStateListOf<Long>() }
+                LaunchedEffect(traffic) {
+                    val down = traffic?.downBytesPerSecond ?: return@LaunchedEffect
+                    trafficHistory.add(down)
+                    while (trafficHistory.size > 48) {
+                        trafficHistory.removeAt(0)
+                    }
+                }
 
                 val store = remember { ProfileStore(this@MainActivity) }
                 // ★ 进程重启后 CoreBridge 的 activeProfilePath 是空的，
@@ -199,6 +279,20 @@ class MainActivity : ComponentActivity() {
                     uptime = uptime,
                     onToggleConnection = ::toggleConnection,
                     onClearLogs = CoreBridge::clearLogs,
+                    // ── V2.3 控制面三面板（ADR-033）──
+                    onCoreLogsVisibleChange = { visible ->
+                        setCoreLogsVisible(visible)
+                    },
+                    // ── V2.3 控制面三面板（ADR-033）──
+                    coreLogs = coreLogsFlow,
+                    coreLogLevel = coreLogLevel,
+                    onCoreLogLevelChange = { level ->
+                        // level 是服务端过滤参数，改它必须重连（ADR-033）
+                        setCoreLogsVisible(coreLogsVisible, level)
+                    },
+                    onClearCoreLogs = ::clearCoreLogs,
+                    traffic = traffic,
+                    trafficHistory = trafficHistory,
                     onForceGC = CoreBridge::forceGC,
                     importBusy = importBusy,
                     importState = importState,

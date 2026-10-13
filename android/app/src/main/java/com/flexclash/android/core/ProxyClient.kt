@@ -57,6 +57,14 @@ data class RuleItem(
 data class MemoryUsage(val inuseBytes: Long, val osLimitBytes: Long)
 
 /** 单节点测速结果。 */
+/**
+ * 一条内核日志（ADR-033）。
+ *
+ * @param level 已归一化的小写级别（"debug" / "info" / "warn" / "error"）
+ * @param text mihomo 的 payload 原文（含其自带的时间戳前缀）
+ */
+data class CoreLogLine(val level: String, val text: String)
+
 sealed interface LatencyResult {
     /** 成功，`delay` 为毫秒数。 */
     data class Ok(val delay: Int) : LatencyResult
@@ -384,6 +392,70 @@ class ProxyClient(
             },
         )
     }
+
+    /**
+     * 订阅内核日志（`ws://127.0.0.1:9090/logs?level=`）（ADR-033）。
+     *
+     * 同样是无限流，必须走 WebSocket。
+     * 帧格式：`{"type":"info"|"warning"|"error"|"debug","payload":"<时间> <级别> <内容>"}`。
+     *
+     * @param level 最小日志级别（`debug` < `info` < `warning` < `error`），
+     *   由 mihomo 侧过滤，比客户端过滤省带宽。
+     * @return 关闭句柄。
+     */
+    fun subscribeLogs(
+        level: String,
+        onLine: (CoreLogLine) -> Unit,
+    ): WebSocket {
+        val wsClient = newStreamClient()
+        return wsClient.newWebSocket(
+            Request.Builder()
+                .url("$WS_BASE/logs?level=$level&token=${secretProvider()}")
+                .build(),
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    Log.i(TAG, "log stream connected (level=$level)")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    runCatching {
+                        val obj = JSONObject(text)
+                        val payload = obj.optString("payload", "")
+                        onLine(
+                            CoreLogLine(
+                                // mihomo 的 type 字段用 "warning"（单 r），UI 归一为 Warn
+                                level = normalizeLevel(obj.optString("type", "info")),
+                                text = payload,
+                            ),
+                        )
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                    Log.w(TAG, "log stream failed: ${t.message}")
+                }
+            },
+        )
+    }
+
+    /** mihomo 用 "warning"，UI 统一用 "warn"。 */
+    private fun normalizeLevel(raw: String): String = when (raw.lowercase()) {
+        "warning" -> "warn"
+        else -> raw.lowercase().ifEmpty { "info" }
+    }
+
+    /**
+     * 流式订阅专用客户端。
+     *
+     * 与 [http] 分开的原因：长连接不能有读超时，且不该占用 REST 的连接池
+     * （否则一条永不关闭的流会饿死所有普通请求 —— ADR-016 实测踩过）。
+     */
+    private fun newStreamClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS) // ★ 长连接，必须为 0
+        .pingInterval(20, TimeUnit.SECONDS) // 心跳，避免被系统 NAT 静默断开
+        .retryOnConnectionFailure(true)
+        .build()
 
     /** 关闭连接池。内核停止时调用。 */
     fun shutdown() {

@@ -52,6 +52,8 @@ import com.flexclash.android.core.CoreState
 import com.flexclash.android.core.CoreStatus
 import com.flexclash.android.core.LogLine
 import com.flexclash.android.core.MemoryUsage
+import com.flexclash.android.ui.model.TrafficSnapshot
+import com.flexclash.android.ui.components.TrafficCard
 import com.flexclash.android.ui.GlassBar
 import com.flexclash.android.ui.components.ScreenHeader
 import com.flexclash.android.ui.glass.GlassSpec
@@ -72,6 +74,9 @@ fun HomeScreen(
     state: CoreState,
     activeConnections: Int,
     memory: MemoryUsage,
+    // ── 实时网速（ADR-033）──
+    traffic: TrafficSnapshot?,
+    trafficHistory: List<Long>,
     uptime: String,
     onToggleConnection: () -> Unit,
     onOpenLogs: () -> Unit,
@@ -149,6 +154,16 @@ fun HomeScreen(
                 modifier = Modifier.weight(1f),
             )
         }
+
+        // ── 实时网速大盘（ADR-033）──
+        // 放在指标卡之下而非并排：网速需要展示 Sparkline 的横向空间，
+        // 挤进半行宽会让波形退化成锯齿。
+        Spacer(Modifier.height(12.dp))
+
+        TrafficCard(
+            snapshot = traffic,
+            history = trafficHistory,
+        )
     }
 }
 
