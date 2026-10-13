@@ -77,6 +77,29 @@ object ConfigSanitizer {
     )
 
     /**
+     * 相对路径前缀（ADR-029）。
+     *
+     * V2.2.2 新增：真实用户配置里 14 个 rule-provider 全写成 `./rules/xxx.mrs`。
+     * [EXTERNAL_PREFIXES] 只覆盖**绝对路径**，相对路径一律放行 →
+     * `http` 类型 provider 会把下载结果写到内核工作目录下的 `./rules/`，
+     * 而该目录**在 Android 沙盒里并不存在** → fswatch 报
+     * `no such file or directory` → **规则集静默缺失**。
+     *
+     * 「静默缺失」比崩溃更危险：程序不报错，但分流行为不对，
+     * 用户只会觉得「代理时好时坏」。
+     *
+     * 判定范围刻意保守：只处理明确以 `./` 或 `rules/` 开头的相对路径，
+     * 避免误伤 url 与其他自由文本（已用 JVM 离线验证：
+     * `url: ./x.txt`、`- name: "节点 ./rules/x"` 均不命中）。
+     */
+    private val RELATIVE_PREFIXES = listOf(
+        "./rules/",
+        "./providers/",
+        "./proxy-providers/",
+        "rules/",
+    )
+
+    /**
      * 需要强制为 `false` 的 tun 布尔开关。
      *
      * - `auto-route` / `auto-detect-interface`：mihomo 默认 true，Android 上必炸；
@@ -221,18 +244,27 @@ object ConfigSanitizer {
             }
 
             val external = EXTERNAL_PREFIXES.firstOrNull { p -> value == p || value.startsWith("$p/") }
-            if (external == null) return@replace m.value // 非外部存储路径，原样保留
+            // ★ ADR-029：相对路径也要兜底 —— `./rules/x.mrs` 在沙盒里无处可落。
+            // 只取**文件名**落进 providers/，丢弃相对目录前缀，
+            // 因为「作者机器上的相对目录」在本机必然不存在。
+            val isRelative = external == null &&
+                RELATIVE_PREFIXES.any { p -> value.startsWith(p) }
+            if (external == null && !isRelative) return@replace m.value // 无需改写
 
-            // 保留订阅作者追加的子路径（如 .config/rules/geosite.dat）
-            val rest = value.removePrefix(external).trimEnd('/')
-            val relative = when {
-                rest.startsWith("/.config") || rest.startsWith(".config") -> rest
-                // `/storage/emulated/0/Android/data/<包名>/files/x.yaml` 只取**文件名**。
-                // ★ 不能保留 `<包名>/files/` 那段（订阅作者的机器目录，本机不存在）
-                // → mihomo fswatch 报 no such file or directory，规则集加载失败。
-                rest.contains("/Android/data/") -> "/providers/${value.substringAfterLast('/')}"
-                else -> "/providers/${value.substringAfterLast('/')}"
-            }.trimEnd('/')
+            val relative = if (external == null) {
+                // 相对路径：一律按文件名落进 providers/（ADR-029）
+                "/providers/${value.substringAfterLast('/')}"
+            } else {
+                // 保留订阅作者追加的子路径（如 .config/rules/geosite.dat）
+                val rest = value.removePrefix(external).trimEnd('/')
+                when {
+                    rest.startsWith("/.config") || rest.startsWith(".config") -> rest
+                    // `/storage/emulated/0/Android/data/<包名>/files/x.yaml` 只取**文件名**。
+                    // ★ 不能保留 `<包名>/files/` 那段（订阅作者的机器目录，本机不存在）
+                    // → mihomo fswatch 报 no such file or directory，规则集加载失败。
+                    else -> "/providers/${value.substringAfterLast('/')}"
+                }.trimEnd('/')
+            }
 
             val target = filesDir.absolutePath + relative
             // ★ 父目录必须真实存在：mihomo 用 fswatch 监听该路径，

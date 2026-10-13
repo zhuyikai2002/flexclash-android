@@ -13,7 +13,7 @@
 
 > **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
 > **状态**：🟢 **V1.0 STABLE（封板）**
-> **版本**：v2.2.1 — 极简配置 nil 防御（不受信输入加固）
+> **版本**：v2.2.2 — 相对路径 provider 净化（真实配置驱动）
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
@@ -1266,6 +1266,64 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-029 — 相对路径 provider 与 anchor 块的净化（V2.2.2）
+
+- **状态**：已采纳（V2.2.2）
+- **触发**：用户提供一份真实的本地配置（`rule-providers` 全用 `./rules/*.mrs`
+  相对路径 + YAML anchor 定义块），暴露出ADR-024 净化器的覆盖盲区。
+
+#### 盲区一：相对路径 provider（★ 真实会造成功能失效）
+
+用户配置的 14 个 rule-provider 全部写成：
+
+```yaml
+rule-providers:
+  private_domain:
+    type: http
+    url: "https://…/private_domain.mrs"
+    path: ./rules/private_domain.mrs      # ← 相对路径
+```
+
+ADR-024 的 `EXTERNAL_PREFIXES` 只匹配**绝对路径**（`/sdcard`、`/storage/emulated`…），
+相对路径 `./rules/x.mrs` **一律放行**。
+
+问题：`http` 类型的 provider 会把下载结果写到 `path` 指定处，
+而相对路径在 Android 上是相对于内核工作目录（沙盒内 `filesDir`）解析的，
+`./rules/` 目录**并不存在** → mihomo fswatch 报
+`no such file or directory` → 该规则集加载失败 → **规则静默缺失**
+（不报错，但分流行为不对，比崩溃更难发现）。
+
+**决策**：把 `./rules/x`、`rules/x`、`./providers/x` 这类**相对路径**
+也统一重写到 `filesDir/providers/`，并预建父目录。
+判定需谨慎：只处理明确带 `./` 或 `rules/` 前缀的相对路径，
+避免误伤 `url` 与其他自由文本。
+
+#### 盲区二：anchor 定义块（仅记录，**不处理**）
+
+用户的配置含 `proxy-anchor:` / `rule-anchor:` / `proxy-group-anchor:`
+三个顶层块，用 `&name` 定义锚点，再通过 `<<: *name` 合并键复用。
+
+**已实测核验**（mihomo v1.19.32 + `go.yaml.in/yaml/v3`）：
+- `<<` 合并键**完全支持**，与显式写全字段的结果**逐字段一致**；
+- anchor 定义块本身对 mihomo 而言只是「未使用的顶层键」，不报错也不生效副作用。
+
+**决策：不净化、不删除。** 这是标准 YAML 能力，mihomo 处理得很好。
+若强行展开合并键反而会破坏用户的配置可读性，且引入新的转换风险。
+
+#### 关于 panic 的结论（诚实记录）
+
+用该文件做复现实验时发现：**隐私占位符破坏了引用一致性**
+（`proxy-groups` 引用了 4 个节点名，`proxies` 只有 3 个），
+因此**无法用它精确复现原始 panic**。
+
+已排除的假设（均有实测支撑）：
+- anchor 定义块 → 不导致 nil
+- `<<` 合并键 → 正常生效
+- 键名含 `!`（`custom_!cn`）→ YAML 解析器接受
+- URL 含 `!` → 引号内，安全
+
+ADR-028 的 8 个根指针防御**不依赖知道确切触发字段**，仍然有效。
+
 ### ADR-028 — 极简配置的 nil 防御与空内容拦截（V2.2.1）
 
 - **状态**：已采纳（V2.2.1 紧急热修复）
@@ -1867,6 +1925,7 @@ V2.0.4 ✅ TUN 状态强制继承 + 净化器补漏 — 完成  fd 移交即启�
 V2.1 ✅ 导入进度 + 本地文件 + 手写配置 — 完成  三通道净化网关（ADR-026）
 V2.2 ✅ 分应用代理 + 快捷磁贴 — 完成  黑名单分流 / Tile 与 One-Tap 状态同步（ADR-027）
 V2.2.1 ✅ 极简配置 nil 防御 — 完成  Config 根指针补齐 + 空内容拦截（ADR-028）
+V2.2.2 ✅ 相对路径 provider 净化 — 完成  ./rules 路径重写（ADR-029）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```
