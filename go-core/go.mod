@@ -144,3 +144,25 @@ require (
 )
 
 tool golang.org/x/mobile/cmd/gobind
+
+// ★ [flexclash] 本地补丁上游 mihomo（ADR-031）
+//
+// 背景：mihomo v1.19.32 的 listener/sing_tun/server.go 在
+// `l = &Listener{...}` 之前有 8 处 `return nil, err`，而紧随其后的
+// defer 无条件调用 `l.Close()` —— l 为 nil 时首行即 panic。
+// 真机实测栈：executor.go:108 → :211 → listener.go:528
+//             → server.go:549 → server.go:328 → server.go:671
+//
+// 为什么用 replace 而不是直接改 pkg/mod：
+//   · pkg/mod 是 Go 的**只读缓存**（dr-xr-xr-x），
+//     `go mod verify` / `clean -modcache` 会**静默还原**补丁；
+//   · 改后哈希与 go.sum 不符，干净机器上构建直接失败；
+//   · replace 的补丁进 Git，可 diff、可 review、换机器不丢。
+//
+// 补丁内容见 third_party/mihomo/listener/sing_tun/server.go 与
+// third_party/mihomo/listener/listener.go 中的
+// `[flexclash patch]` 标记，共 3 处判空/日志，不改业务逻辑。
+//
+// ⚠️ 升级 mihomo 时请重新核对：若上游已修复该缺陷，
+//   删除本 replace 并移除 third_party 即可（ADR-031 记录了判据）。
+replace github.com/metacubex/mihomo => ./third_party/mihomo

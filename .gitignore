@@ -19,3 +19,6 @@ go-core/vendor/
 
 # ── 本地工具链（不入库）────────────────────────────────────
 tools/
+# mihomo 补丁副本：由 go.mod 的 replace 指令指向，
+# 属源码而非构建产物，必须进 Git（ADR-031）
+!go-core/third_party/

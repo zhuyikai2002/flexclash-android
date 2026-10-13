@@ -13,7 +13,7 @@
 
 > **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
 > **状态**：🟢 **V1.0 STABLE（封板）**
-> **版本**：v2.2.3 — 上游 sing_tun nil崩溃防御（ADR-030）
+> **版本**：v2.2.4 — 本地补丁上游 nil 崩溃（ADR-031）
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
@@ -1266,6 +1266,65 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-031 — 本地补丁上游 sing_tun 的 nil 崩溃（V2.2.4）
+
+- **状态**：已采纳（V2.2.4 灾难恢复）
+- **触发**：ADR-030 的参数层防御全部生效后，panic **仍原样复现**。
+  说明 `sing_tun.New` 里还有未被穷举的 `return err` 路径
+  （Android 环境特有的 socket / FD 绑定失败等）。
+  外围「堵参数」无法穷举 → 必须改源码。
+
+#### 真机 logcat 完整栈（已核验，逐帧对应 v1.19.32 源码）
+
+```
+executor.go:108   updateListeners
+ → executor.go:211
+    → listener.go:528    lister, err := sing_tun.New(tunConf, tunnel)
+      → server.go:549     New 的 return（命名返回值）
+        → server.go:328   l.Close()        ← panic 点
+          → server.go:671 l.closed = true   ← nil 接收者，首行即崩
+```
+
+`sing_tun/server.go:326-331`（func5）：
+
+```go
+defer func() {
+	if err != nil {
+		l.Close()   // ★ l == nil 时崩溃
+		l = nil
+	}
+}()
+```
+
+上游错误地假设「`err != nil` 时 `l` 必已分配」，
+但 233-310 行有 8 处 `return nil, err` 发生在 `l = &Listener{...}`（320 行）**之前**。
+
+#### ★ 决策：用 `replace` 指向本地补丁副本，**不改 pkg/mod**
+
+用户建议直接 `chmod -R +w` 改 `pkg/mod`。**未采纳**，理由：
+
+| 问题 | 后果 |
+|---|---|
+| `pkg/mod` 是 Go 的**只读缓存**（实测 `dr-xr-xr-x`） | 任何 `go mod verify` / `tidy` / `clean -modcache` 都会**静默还原** |
+| 修改后哈希与 `go.sum` 不符 | `go mod verify` 失败，构建在干净机器上直接崩 |
+| 无法版本化、无法 review | 补丁会丢失，且没人知道改了什么 |
+| 全局副作用 | 会影响本机**所有** Go 项目的 mihomo 依赖 |
+
+**改为标准做法**：`third_party/mihomo` 存放补丁副本，
+`go.mod` 加 `replace github.com/metacubex/mihomo => ./third_party/mihomo`。
+
+收益：补丁进 Git、可 diff、可 review、换机器/清缓存都不丢。
+
+#### ★★ 补丁范围：只改 3 处，每处都带 why注释
+
+1. **`server.go` defer**：加 `if l != nil`（直接封堵崩溃点）
+2. **`server.go` Close()**：入口判空（双保险，防止其它调用方传入 nil）
+3. **`listener.go` ReCreateTun**：`sing_tun.New` 返回 err 时记录日志
+   （让失败可见，而不是静默 `tunConf.Enable = false`）
+
+**只补 nil 防御，不改任何业务逻辑** —— 这样将来 mihomo 升级时
+可以逐条比对上游是否已修复（ADR-030 的 8 条路径分析仍然有效）。
+
 ### ADR-030 — 上游 sing_tun nil 崩溃的真因与防御（V2.2.3）
 
 - **状态**：已采纳（V2.2.3）
@@ -1986,6 +2045,7 @@ V2.2 ✅ 分应用代理 + 快捷磁贴 — 完成  黑名单分流 / Tile 与 O
 V2.2.1 ✅ 极简配置 nil 防御 — 完成  Config 根指针补齐 + 空内容拦截（ADR-028）
 V2.2.2 ✅ 相对路径 provider 净化 — 完成  ./rules 路径重写（ADR-029）
 V2.2.3 ✅ 上游 sing_tun nil 防御 — 完成  堵住 8 条 panic 路径（ADR-030）
+V2.2.4 ✅ 本地补丁上游 nil 崩溃 — 完成  replace + 3 处判空（ADR-031）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```
