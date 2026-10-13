@@ -1,0 +1,509 @@
+--------- beginning of main
+10-13 18:00:17.125  4513  4513 I d.localsend_app: Using CollectorTypeCC GC.
+10-13 18:00:17.128  4513  4513 E d.localsend_app: Not starting debugger since process cannot load the jdwp agent.
+10-13 18:00:17.163  4513 20369 I d.localsend_app: Open vivo delay for GC JIT .
+10-13 18:00:17.275  4513 20396 I AdrenoVK-0: ===== BEGIN DUMP OF OVERRIDDEN SETTINGS =====
+10-13 18:00:17.275  4513 20396 I AdrenoVK-0: ===== END DUMP OF OVERRIDDEN SETTINGS =====
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: QUALCOMM build          : db3d445dbc, Ia06b22fa1a
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Build Date              : 10/04/21
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Shader Compiler Version : EV031.32.02.16
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Local Branch            : 
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Remote Branch           : 
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Remote Branch           : 
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Reconstruct Branch      : 
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Build Config            : S P 10.0.7 AArch64
+10-13 18:00:17.276  4513 20396 I AdrenoVK-0: Driver Path             : /vendor/lib64/hw/vulkan.adreno.so
+10-13 18:00:17.281  4513 20396 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_vk_impeller.cc(62)] Using the Impeller rendering backend (Vulkan).
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: QUALCOMM build                   : db3d445dbc, Ia06b22fa1a
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: Build Date                       : 10/04/21
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: OpenGL ES Shader Compiler Version: EV031.32.02.16
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: Local Branch                     : 
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: Remote Branch                    : 
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: Remote Branch                    : 
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: Reconstruct Branch               : 
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: Build Config                     : S P 10.0.7 AArch64
+10-13 18:00:17.282  4513 20396 I AdrenoGLES-0: Driver Path                      : /vendor/lib64/egl/libGLESv2_adreno.so
+10-13 18:00:17.286  4513 20396 I AdrenoGLES-0: PFP: 0x016dd093, ME: 0x00000000
+10-13 18:00:17.300  4513 20396 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(104)] Using the Impeller rendering backend (OpenGLES).
+10-13 18:00:17.368  4513  4513 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:00:17.371  4513  4513 E d.localsend_app: Cannot find perfservice
+10-13 18:00:17.373  4513 20388 E OpenGLRenderer: Unable to match the desired swap behavior.
+10-13 18:00:17.374  4513  4513 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:00:17.436  4513  4513 I flutter : dynamic_color: Core palette detected.
+10-13 18:00:17.439  4513  4513 I flutter : 2026-10-13 18:00:17.438969    [INFO] [PersistenceService] Existing version: 3
+10-13 18:00:17.455  4513 20410 I flutter : 2026-10-13 18:00:17.455369    [INFO] [ChildIsolateMain] Child isolate is ready: DiscoveryIsolate (logLevel: INFO)
+10-13 18:00:17.456  4513 20412 I flutter : 2026-10-13 18:00:17.456379    [INFO] [ChildIsolateMain] Child isolate is ready: HttpUploadIsolate (logLevel: INFO)
+10-13 18:00:17.456  4513 20410 I flutter : 2026-10-13 18:00:17.456381    [INFO] [ChildIsolateMain] Child isolate is ready: HttpServerIsolate (logLevel: INFO)
+10-13 18:00:17.466  4513  4513 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:00:17.466  4513  4513 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+10-13 18:00:17.485  1433  1982 I ActivityTaskManager: Displayed org.localsend.localsend_app/.MainActivity for user 0: +380ms
+10-13 18:00:17.489  1433  1982 I ActivityTaskManager: Fully drawn org.localsend.localsend_app/.MainActivity: +380ms
+10-13 18:00:17.524  4513  4513 I flutter : 2026-10-13 18:00:17.524026    [INFO] [NetworkInfo] Network state: [10.241.50.237, 10.148.156.229]
+10-13 18:00:17.533  4513  4513 I flutter : 2026-10-13 18:00:17.533154    [INFO] [NetworkInfo] Network state: [10.241.50.237, 10.148.156.229]
+10-13 18:00:17.537  4513  4513 I flutter : 2026-10-13 18:00:17.537553    [INFO] [Server] Starting server...
+10-13 18:00:17.543  4513  4513 I flutter : 2026-10-13 18:00:17.543069    [INFO] [Server] Server started. (Port: 53317, HTTPS only)
+10-13 18:00:17.549  4513  4513 W Glide   : Failed to find GeneratedAppGlideModule. You should include an annotationProcessor compile dependency on com.github.bumptech.glide:compiler in your application and a @GlideModule annotated AppGlideModule implementation or LibraryGlideModules will be silently ignored
+10-13 18:00:18.114  4513 20447 I d.localsend_app: dgc_arg: has_act=1, state=1
+10-13 18:00:18.148  4513 20368 I d.localsend_app: Close vivo delay for GC JIT .
+10-13 18:00:18.916 17639 17639 I exclash.android: Using CollectorTypeCC GC.
+10-13 18:00:18.921 17639 17639 E exclash.android: Not starting debugger since process cannot load the jdwp agent.
+10-13 18:00:18.957 17639 20510 I exclash.android: Open vivo delay for GC JIT .
+10-13 18:00:19.074 17639 20532 I GoLog   : time="2026-10-13T10:00:19.073125897Z" level=info msg="[flexclash] external-controller secret registered (36 chars)"
+10-13 18:00:19.081  4513  4513 W WindowOnBackDispatcher: sendCancelIfRunning: isInProgress=falsecallback=android.view.ViewRootImpl$$ExternalSyntheticLambda19@f403921
+10-13 18:00:19.154 17639 20511 I exclash.android: dgc_arg: has_act=1, state=1
+10-13 18:00:19.286 17639 17639 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: QUALCOMM build                   : db3d445dbc, Ia06b22fa1a
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: Build Date                       : 10/04/21
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: OpenGL ES Shader Compiler Version: EV031.32.02.16
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: Local Branch                     : 
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: Remote Branch                    : 
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: Remote Branch                    : 
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: Reconstruct Branch               : 
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: Build Config                     : S P 10.0.7 AArch64
+10-13 18:00:19.297 17639 20545 I AdrenoGLES-0: Driver Path                      : /vendor/lib64/egl/libGLESv2_adreno.so
+10-13 18:00:19.301 17639 20545 I AdrenoGLES-0: PFP: 0x016dd093, ME: 0x00000000
+10-13 18:00:19.316 17639 20545 E OpenGLRenderer: Unable to match the desired swap behavior.
+10-13 18:00:19.384  1433  1982 I ActivityTaskManager: Displayed com.android.permissioncontroller/.permission.ui.GrantPermissionsActivity for user 0: +484ms
+10-13 18:00:21.944  4513 20381 I d.localsend_app: dgc_arg: request backgroud gc, has_act=1, state=0
+10-13 18:00:21.979  4513 20364 W d.localsend_app: Cleared Reference was only reachable from finalizer (only reported once)
+10-13 18:00:21.985  4513 20364 I d.localsend_app: dgc_arg: 2048KB,8192KB
+10-13 18:00:21.988  4513 20366 W d.localsend_app: ApkAssets: Deleting an ApkAssets object '<empty> and /data/app/~~00j3fFDy8WLT-93oPDglrA==/com.vivo.browser-DiYX5-XohOSrDYKDcZzgdQ==/base.apk' with 1 weak references
+10-13 18:00:21.990  4513 20366 W d.localsend_app: ApkAssets: Deleting an ApkAssets object '<empty> and /system/product/app/talkback/talkback.apk' with 1 weak references
+10-13 18:00:21.990  4513 20366 W d.localsend_app: ApkAssets: Deleting an ApkAssets object '<empty> and /system/custom/app/AiTranslate/AiTranslate.apk' with 1 weak references
+10-13 18:00:21.991  4513 20366 W d.localsend_app: ApkAssets: Deleting an ApkAssets object '<empty> and /data/app/~~2CSikao7SM7vnZP3GxzfZg==/com.kmxs.reader-9Mj7oVHemg8noWKjhHzLVw==/base.apk' with 1 weak references
+10-13 18:00:21.992  4513 20366 W d.localsend_app: ApkAssets: Deleting an ApkAssets object '<empty> and /data/app/~~45F8Ny58gOTxtN5f9X_AUw==/com.microsoft.emmx-gRKb6Uw6Fh9qvXp6QqnPQA==/base.apk' with 1 weak references
+10-13 18:00:22.070 17639 17639 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:00:22.070 17639 17639 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+--------- beginning of system
+10-13 18:00:23.404  1433  4287 W BatteryStatsService: Unknown sensor handle 0 received in noteWakeupSensorEvent
+10-13 18:00:23.407 17639 17639 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:00:23.407 17639 17639 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+10-13 18:00:23.450 17639 17639 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:00:23.450 17639 20545 E OpenGLRenderer: Unable to match the desired swap behavior.
+10-13 18:00:33.448  1433  3263 W BatteryStatsService: Unknown sensor handle 0 received in noteWakeupSensorEvent
+10-13 18:00:45.277 17639 20510 I exclash.android: Close vivo delay for GC JIT .
+10-13 18:00:45.316 17639 20506 I exclash.android: dgc_arg: 4096KB,16MB
+10-13 18:00:46.188  4513 20465 I d.localsend_app: dgc_arg: has_act=1, state=1
+10-13 18:00:46.248  4513 20734 I AdrenoVK-0: QUALCOMM build          : db3d445dbc, Ia06b22fa1a
+10-13 18:00:46.248  4513 20734 I AdrenoVK-0: Build Date              : 10/04/21
+10-13 18:00:46.248  4513 20734 I AdrenoVK-0: Shader Compiler Version : EV031.32.02.16
+10-13 18:00:46.248  4513 20734 I AdrenoVK-0: Local Branch            : 
+10-13 18:00:46.248  4513 20734 I AdrenoVK-0: Remote Branch           : 
+10-13 18:00:46.248  4513 20734 I AdrenoVK-0: Remote Branch           : 
+10-13 18:00:46.248  4513 20734 I AdrenoVK-0: Reconstruct Branch      : 
+10-13 18:00:46.249  4513 20734 I AdrenoVK-0: Build Config            : S P 10.0.7 AArch64
+10-13 18:00:46.249  4513 20734 I AdrenoVK-0: Driver Path             : /vendor/lib64/hw/vulkan.adreno.so
+10-13 18:00:46.260  4513 20734 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_vk_impeller.cc(62)] Using the Impeller rendering backend (Vulkan).
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: QUALCOMM build                   : db3d445dbc, Ia06b22fa1a
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: Build Date                       : 10/04/21
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: OpenGL ES Shader Compiler Version: EV031.32.02.16
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: Local Branch                     : 
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: Remote Branch                    : 
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: Remote Branch                    : 
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: Reconstruct Branch               : 
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: Build Config                     : S P 10.0.7 AArch64
+10-13 18:00:46.262  4513 20734 I AdrenoGLES-0: Driver Path                      : /vendor/lib64/egl/libGLESv2_adreno.so
+10-13 18:00:46.274  4513 20734 I AdrenoGLES-0: PFP: 0x016dd093, ME: 0x00000000
+10-13 18:00:46.290  4513 20734 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(104)] Using the Impeller rendering backend (OpenGLES).
+10-13 18:00:46.323  4513  4513 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:00:46.327  4513  4513 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:00:46.328  4513 20388 E OpenGLRenderer: Unable to match the desired swap behavior.
+10-13 18:00:46.384  4513  4513 I flutter : dynamic_color: Core palette detected.
+10-13 18:00:46.385  4513  4513 I flutter : 2026-10-13 18:00:46.385782    [INFO] [PersistenceService] Existing version: 3
+10-13 18:00:46.400  4513 20743 I flutter : 2026-10-13 18:00:46.399993    [INFO] [ChildIsolateMain] Child isolate is ready: DiscoveryIsolate (logLevel: INFO)
+10-13 18:00:46.401  4513 20743 I flutter : 2026-10-13 18:00:46.401198    [INFO] [ChildIsolateMain] Child isolate is ready: HttpServerIsolate (logLevel: INFO)
+10-13 18:00:46.401  4513 20744 I flutter : 2026-10-13 18:00:46.401199    [INFO] [ChildIsolateMain] Child isolate is ready: HttpUploadIsolate (logLevel: INFO)
+10-13 18:00:46.407  4513  4513 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:00:46.407  4513  4513 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+10-13 18:00:46.422  1433  1982 I ActivityTaskManager: Displayed org.localsend.localsend_app/.MainActivity for user 0: +279ms
+10-13 18:00:46.425  1433  1982 I ActivityTaskManager: Fully drawn org.localsend.localsend_app/.MainActivity: +279ms
+10-13 18:00:46.457  4513  4513 I flutter : 2026-10-13 18:00:46.457707    [INFO] [NetworkInfo] Network state: [10.241.50.237, 10.148.156.229]
+10-13 18:00:46.475  4513  4513 I flutter : 2026-10-13 18:00:46.475896    [INFO] [NetworkInfo] Network state: [10.241.50.237, 10.148.156.229]
+10-13 18:00:46.476  4513  4513 I flutter : 2026-10-13 18:00:46.476195    [INFO] [Server] Starting server...
+10-13 18:00:46.489  4513  4513 I flutter : 2026-10-13 18:00:46.489348    [INFO] [Server] Server started. (Port: 53317, HTTPS only)
+10-13 18:00:47.180  4513 20447 I d.localsend_app: dgc_arg: has_act=1, state=1
+10-13 18:00:49.110 17639 20608 I exclash.android: dgc_arg: request backgroud gc, has_act=1, state=0
+10-13 18:00:49.157 17639 20506 I exclash.android: dgc_arg: 2048KB,8192KB
+10-13 18:00:55.107  4513 20447 I d.localsend_app: Open vivo delay for GC JIT .
+10-13 18:00:56.367  4513 20447 I d.localsend_app: Close vivo delay for GC JIT .
+10-13 18:00:59.413  4513  4513 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:00:59.413  4513  4513 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+10-13 18:00:59.913  4513  4513 I flutter : 2026-10-13 18:00:59.913190    [INFO] [Server] Stopping server...
+10-13 18:00:59.914  4513  4513 I flutter : 2026-10-13 18:00:59.914594    [INFO] [Server] Server stopped.
+10-13 18:00:59.914  4513  4513 I flutter : 2026-10-13 18:00:59.914696    [INFO] [Server] Starting server...
+10-13 18:00:59.920  4513  4513 I flutter : 2026-10-13 18:00:59.920282    [INFO] [Server] Server started. (Port: 53317, HTTP only)
+10-13 18:01:00.559  4513 20465 I d.localsend_app: Open vivo delay for GC JIT .
+10-13 18:01:00.897  4513  4513 I flutter : 2026-10-13 18:01:00.897160    [INFO] [Server] Stopping server...
+10-13 18:01:00.898  4513  4513 I flutter : 2026-10-13 18:01:00.898124    [INFO] [Server] Server stopped.
+10-13 18:01:00.898  4513  4513 I flutter : 2026-10-13 18:01:00.898203    [INFO] [Server] Starting server...
+10-13 18:01:00.899  4513  4513 I flutter : 2026-10-13 18:01:00.899233    [INFO] [Server] Server started. (Port: 53317, HTTPS only)
+10-13 18:01:02.141  4513 20465 I d.localsend_app: Close vivo delay for GC JIT .
+10-13 18:02:24.002  1433  2660 W BatteryStatsService: Unknown sensor handle 0 received in noteWakeupSensorEvent
+10-13 18:02:29.397  4513  4513 I flutter : 2026-10-13 18:02:29.397171    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.398  4513  4513 I flutter : 2026-10-13 18:02:29.398085    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.406  4513  4513 I flutter : 2026-10-13 18:02:29.406874    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.407  4513  4513 I flutter : 2026-10-13 18:02:29.407267    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.408  4513  4513 I flutter : 2026-10-13 18:02:29.408124    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.408  4513  4513 I flutter : 2026-10-13 18:02:29.408314    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.411  4513  4513 I flutter : 2026-10-13 18:02:29.411547    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.412  4513  4513 I flutter : 2026-10-13 18:02:29.412034    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.414  4513  4513 I flutter : 2026-10-13 18:02:29.414378    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.414  4513  4513 I flutter : 2026-10-13 18:02:29.414736    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.880  4513  4513 I flutter : 2026-10-13 18:02:29.880346    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.880  4513  4513 I flutter : 2026-10-13 18:02:29.880769    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.881  4513  4513 I flutter : 2026-10-13 18:02:29.881080    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.881  4513  4513 I flutter : 2026-10-13 18:02:29.881521    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.882  4513  4513 I flutter : 2026-10-13 18:02:29.881931    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:29.882  4513  4513 I flutter : 2026-10-13 18:02:29.882649    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.883  4513  4513 I flutter : 2026-10-13 18:02:29.883104    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.883  4513  4513 I flutter : 2026-10-13 18:02:29.883534    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.883  4513  4513 I flutter : 2026-10-13 18:02:29.883955    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:29.884  4513  4513 I flutter : 2026-10-13 18:02:29.884409    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:30.540  4513  4513 I flutter : 2026-10-13 18:02:30.540233    [INFO] [ReceiveController] Session Id: 5f409053-3f84-4ffd-83cc-5c69e6cd1168
+10-13 18:02:30.540  4513  4513 I flutter : 2026-10-13 18:02:30.540360    [INFO] [ReceiveController] Destination Directory: /storage/emulated/0/Download
+10-13 18:02:30.559  4513  4513 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:02:30.559  4513  4513 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+10-13 18:02:31.903  4513  4513 I flutter : 2026-10-13 18:02:31.903084    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:31.904  4513  4513 I flutter : 2026-10-13 18:02:31.904204    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:31.904  4513  4513 I flutter : 2026-10-13 18:02:31.904684    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:31.905  4513  4513 I flutter : 2026-10-13 18:02:31.905795    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:31.906  4513  4513 I flutter : 2026-10-13 18:02:31.906231    [INFO] [Discovery] [DISCOVER/TCP] Received "/register" HTTP request: Cool Pineapple (10.241.50.136)
+10-13 18:02:31.909  4513  4513 I flutter : 2026-10-13 18:02:31.909549    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:31.910  4513  4513 I flutter : 2026-10-13 18:02:31.910161    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:31.910  4513  4513 I flutter : 2026-10-13 18:02:31.910872    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:31.911  4513  4513 I flutter : 2026-10-13 18:02:31.911508    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:31.912  4513  4513 I flutter : 2026-10-13 18:02:31.912132    [INFO] [Discovery] [DISCOVER] Cool Pineapple (10.241.50.136, model: Xiaomi)
+10-13 18:02:32.194  4513 20833 I flutter : 2026-10-13 18:02:32.194097    [INFO] [HttpServerIsolate] Saving 19f29131ce0.yaml
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: QUALCOMM build          : db3d445dbc, Ia06b22fa1a
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Build Date              : 10/04/21
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Shader Compiler Version : EV031.32.02.16
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Local Branch            : 
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Remote Branch           : 
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Remote Branch           : 
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Reconstruct Branch      : 
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Build Config            : S P 10.0.7 AArch64
+10-13 18:02:32.206  4513 20839 I AdrenoVK-0: Driver Path             : /vendor/lib64/hw/vulkan.adreno.so
+10-13 18:02:32.209  4513 20833 I flutter : 2026-10-13 18:02:32.209417    [INFO] [HttpServerIsolate] Saved 19f29131ce0.yaml.
+10-13 18:02:32.215  4513 20839 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_vk_impeller.cc(62)] Using the Impeller rendering backend (Vulkan).
+10-13 18:02:32.217  4513  4513 I flutter : 2026-10-13 18:02:32.217159    [INFO] [ReceiveController] Received all files.
+10-13 18:02:32.223  4513 20839 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(104)] Using the Impeller rendering backend (OpenGLES).
+10-13 18:02:34.041  1433  1469 W BatteryStatsService: Unknown sensor handle 0 received in noteWakeupSensorEvent
+10-13 18:02:34.885  4513 20465 I d.localsend_app: Open vivo delay for GC JIT .
+10-13 18:02:34.896  4513 20368 I d.localsend_app: Close vivo delay for GC JIT .
+10-13 18:02:36.360 17639 20608 I exclash.android: dgc_arg: has_act=1, state=1
+10-13 18:02:36.381 17639 17639 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:02:36.383 17639 20545 E OpenGLRenderer: Unable to match the desired swap behavior.
+10-13 18:02:36.396 17639 17639 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:02:36.396 17639 17639 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+10-13 18:02:36.429 17639 17639 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:02:36.430 17639 20545 E OpenGLRenderer: Unable to match the desired swap behavior.
+10-13 18:02:37.287 17639 20578 I exclash.android: dgc_arg: has_act=1, state=1
+10-13 18:02:37.291 17639 17639 W WindowOnBackDispatcher: sendCancelIfRunning: isInProgress=falsecallback=android.view.ViewRootImpl$$ExternalSyntheticLambda19@815009f
+10-13 18:02:37.298 17639 17639 E BLASTBufferQueue: [VRI[MainActivity]#2](f:0,a:2) Applying pending transactions on dtor 1
+10-13 18:02:37.576  1433  1982 I ActivityTaskManager: Displayed com.android.documentsui/.picker.PickActivity for user 0: +294ms
+10-13 18:02:40.987 17639 20608 I exclash.android: dgc_arg: request backgroud gc, has_act=1, state=0
+10-13 18:02:41.048 17639 20506 I exclash.android: dgc_arg: 2048KB,8192KB
+10-13 18:02:43.806 17639 17639 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+10-13 18:02:43.806 17639 17639 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+10-13 18:02:43.831 17639 17639 W libc    : Access denied finding property "vendor.display.enable_optimal_refresh_rate"
+10-13 18:02:43.832 17639 20545 E OpenGLRenderer: Unable to match the desired swap behavior.
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe] Sanitize: 已改写 33 项 11849B → 13141B
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   1. auto-route → false（netlink 在 Android 被禁，必须由 VpnService 接管）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   2. auto-detect-interface → false（netlink 在 Android 被禁，必须由 VpnService 接管）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   3. tun.stack: system → gvisor（工程仅编译 with_gvisor，其他实现需 netlink）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   4. path: ./rules/custom_not_cn.list → /data/user/0/com.flexclash.android/files/providers/custom_not_cn.list（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   5. path: ./rules/custom_cn.list → /data/user/0/com.flexclash.android/files/providers/custom_cn.list（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   6. path: ./rules/custom_reject.list → /data/user/0/com.flexclash.android/files/providers/custom_reject.list（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   7. path: ./rules/adobe_blob.yaml → /data/user/0/com.flexclash.android/files/providers/adobe_blob.yaml（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   8. path: ./rules/private_domain.mrs → /data/user/0/com.flexclash.android/files/providers/private_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   9. path: ./rules/private_ip.mrs → /data/user/0/com.flexclash.android/files/providers/private_ip.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   10. path: ./rules/ai_not_cn_domain.mrs → /data/user/0/com.flexclash.android/files/providers/ai_not_cn_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   11. path: ./rules/ai_ip.mrs → /data/user/0/com.flexclash.android/files/providers/ai_ip.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   12. path: ./rules/youtube_domain.mrs → /data/user/0/com.flexclash.android/files/providers/youtube_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   13. path: ./rules/google_domain.mrs → /data/user/0/com.flexclash.android/files/providers/google_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   14. path: ./rules/google_ip.mrs → /data/user/0/com.flexclash.android/files/providers/google_ip.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   15. path: ./rules/github_domain.mrs → /data/user/0/com.flexclash.android/files/providers/github_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   16. path: ./rules/telegram_domain.mrs → /data/user/0/com.flexclash.android/files/providers/telegram_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   17. path: ./rules/telegram_ip.mrs → /data/user/0/com.flexclash.android/files/providers/telegram_ip.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   18. path: ./rules/netflix_domain.mrs → /data/user/0/com.flexclash.android/files/providers/netflix_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   19. path: ./rules/netflix_ip.mrs → /data/user/0/com.flexclash.android/files/providers/netflix_ip.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   20. path: ./rules/paypal_domain.mrs → /data/user/0/com.flexclash.android/files/providers/paypal_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   21. path: ./rules/onedrive_domain.mrs → /data/user/0/com.flexclash.android/files/providers/onedrive_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   22. path: ./rules/microsoft_domain.mrs → /data/user/0/com.flexclash.android/files/providers/microsoft_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   23. path: ./rules/apple_domain.mrs → /data/user/0/com.flexclash.android/files/providers/apple_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   24. path: ./rules/apple_ip.mrs → /data/user/0/com.flexclash.android/files/providers/apple_ip.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   25. path: ./rules/speedtest_domain.mrs → /data/user/0/com.flexclash.android/files/providers/speedtest_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   26. path: ./rules/tiktok_domain.mrs → /data/user/0/com.flexclash.android/files/providers/tiktok_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   27. path: ./rules/douyin_domain.mrs → /data/user/0/com.flexclash.android/files/providers/douyin_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   28. path: ./rules/cn_domain.mrs → /data/user/0/com.flexclash.android/files/providers/cn_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   29. path: ./rules/cn_ip.mrs → /data/user/0/com.flexclash.android/files/providers/cn_ip.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   30. path: ./rules/geolocation_not_cn.mrs → /data/user/0/com.flexclash.android/files/providers/geolocation_not_cn.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   31. path: ./rules/gfw_domain.mrs → /data/user/0/com.flexclash.android/files/providers/gfw_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   32. path: ./rules/cn_bing_domain.mrs → /data/user/0/com.flexclash.android/files/providers/cn_bing_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 I ConfigSanitizer: [Probe]   33. path: ./rules/huggingface_domain.mrs → /data/user/0/com.flexclash.android/files/providers/huggingface_domain.mrs（Scoped Storage 下外部存储无权限）
+10-13 18:02:43.855 17639 20542 W ConfigSanitizer: [Probe] ★ 订阅含 Android 不兼容项（netlink /外部存储），若未净化会导致内核启动失败与规则库加载失败（ADR-024）
+10-13 18:02:43.872 17639 20532 I GoLog   : time="2026-10-13T10:02:43.869821154Z" level=info msg="Start initial configuration in progress"
+10-13 18:02:43.872 17639 20532 I GoLog   : time="2026-10-13T10:02:43.872151935Z" level=info msg="Geodata Loader mode: memconservative"
+10-13 18:02:43.873 17639 20532 I GoLog   : time="2026-10-13T10:02:43.873015581Z" level=info msg="Geosite Matcher implementation: succinct"
+10-13 18:02:43.879 17639 20529 I GoLog   : time="2026-10-13T10:02:43.878903394Z" level=warning msg="custom_cn provider is Classical, only matching it contain domain rule"
+10-13 18:02:43.879 17639 20529 I GoLog   : time="2026-10-13T10:02:43.879187716Z" level=warning msg="custom_!cn provider is Classical, only matching it contain domain rule"
+10-13 18:02:43.879 17639 20529 I GoLog   : time="2026-10-13T10:02:43.879387664Z" level=warning msg="custom_cn provider is Classical, only matching it contain domain rule"
+10-13 18:02:43.881 17639 20529 I GoLog   : time="2026-10-13T10:02:43.880445998Z" level=warning msg="[CacheFile] can't open cache file: open /sdcard/.config/mihomo/cache.db: no such file or directory"
+10-13 18:02:43.881 17639 20529 I GoLog   : time="2026-10-13T10:02:43.880775685Z" level=info msg="Initial configuration complete, total time: 10ms"
+10-13 18:02:43.882 17639 20539 I GoLog   : time="2026-10-13T10:02:43.881559071Z" level=info msg="[flexclash] no live tun; forcing tun.enable=false in reloaded config"
+10-13 18:02:43.979 17639 20539 I GoLog   : time="2026-10-13T10:02:43.978893029Z" level=info msg="Sniffer is loaded and working"
+10-13 18:02:43.979 17639 20539 I GoLog   : time="2026-10-13T10:02:43.979728550Z" level=info msg="Mixed(http+socks) proxy listening at: [::]:7890"
+10-13 18:02:43.980 17639 20529 I GoLog   : time="2026-10-13T10:02:43.979978862Z" level=info msg="Start initial compatible provider default"
+10-13 18:02:43.980 17639 20529 I GoLog   : time="2026-10-13T10:02:43.980465164Z" level=info msg="Start initial provider IKUUU"
+10-13 18:02:43.981 17639 20529 I GoLog   : time="2026-10-13T10:02:43.980466623Z" level=info msg="Start initial compatible provider PROXY"
+10-13 18:02:44.446 17639 21087 I GoLog   : time="2026-10-13T10:02:44.445827820Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:44.448 17639 21087 I GoLog   : time="2026-10-13T10:02:44.447439852Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:44.448 17639 21087 I GoLog   : time="2026-10-13T10:02:44.447710268Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:44.451 17639 21087 I GoLog   : time="2026-10-13T10:02:44.451238133Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:44.477 17639 20540 I GoLog   : time="2026-10-13T10:02:44.476905685Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:44.489 17639 21087 I GoLog   : time="2026-10-13T10:02:44.488614018Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:44.490 17639 21087 I GoLog   : time="2026-10-13T10:02:44.490325268Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:48.982 17639 21087 I GoLog   : time="2026-10-13T10:02:48.981981621Z" level=warning msg="[TCP] dial DIRECT mihomo --> w6yn3.no-mad-world.club:443 error: dial tcp 23.149.108.16:443: i/o timeout"
+10-13 18:02:48.983 17639 20540 I GoLog   : time="2026-10-13T10:02:48.982620787Z" level=error msg="initial proxy provider IKUUU error: Get \"https://w6yn3.no-mad-world.club/link/PiNuZdjBj4k8XGqT?clash=3&extend=1\": EOF"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.983746360Z" level=info msg="Start initial provider speedtest_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.984092819Z" level=info msg="Start initial provider custom_!cn"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.985408027Z" level=info msg="Start initial provider private_ip"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.985881048Z" level=info msg="Start initial provider cn_ip"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.986301673Z" level=info msg="Start initial provider ai_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.986418027Z" level=info msg="Start initial provider microsoft_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.986787037Z" level=info msg="Start initial provider google_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.986841204Z" level=info msg="Start initial provider adobe_blob"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.986985110Z" level=info msg="Start initial provider netflix_ip"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.987171152Z" level=info msg="Start initial provider ai_ip"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.987248444Z" level=info msg="Start initial provider onedrive_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.987563600Z" level=info msg="Start initial provider youtube_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.987688131Z" level=info msg="Start initial provider cn_bing_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.987936412Z" level=info msg="Start initial provider custom_cn"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.988100631Z" level=info msg="Start initial provider apple_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.988356673Z" level=info msg="Start initial provider telegram_ip"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.988478392Z" level=info msg="Start initial provider geolocation_!cn_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.988753704Z" level=info msg="Start initial provider douyin_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.988872558Z" level=info msg="Start initial provider gfw_domain"
+10-13 18:02:48.989 17639 21087 I GoLog   : time="2026-10-13T10:02:48.989169173Z" level=info msg="Start initial provider reddit_domain"
+10-13 18:02:48.989 17639 20532 I GoLog   : time="2026-10-13T10:02:48.989422506Z" level=info msg="Start initial provider netflix_domain"
+10-13 18:02:48.989 17639 20532 I GoLog   : time="2026-10-13T10:02:48.989350214Z" level=info msg="Start initial provider private_domain"
+10-13 18:02:48.991 17639 20539 I GoLog   : time="2026-10-13T10:02:48.990056464Z" level=info msg="Start initial provider cn_domain"
+10-13 18:02:48.991 17639 20539 I GoLog   : time="2026-10-13T10:02:48.990251152Z" level=info msg="Start initial provider paypal_domain"
+10-13 18:02:48.991 17639 20539 I GoLog   : time="2026-10-13T10:02:48.990585996Z" level=info msg="Start initial provider apple_ip"
+10-13 18:02:48.991 17639 20539 I GoLog   : time="2026-10-13T10:02:48.990687246Z" level=info msg="Start initial provider google_ip"
+10-13 18:02:48.991 17639 20539 I GoLog   : time="2026-10-13T10:02:48.991037923Z" level=info msg="Start initial provider custom_reject"
+10-13 18:02:48.991 17639 20539 I GoLog   : time="2026-10-13T10:02:48.991135631Z" level=info msg="Start initial provider autodesk_domain"
+10-13 18:02:48.992 17639 20539 I GoLog   : time="2026-10-13T10:02:48.986365683Z" level=info msg="Start initial provider telegram_domain"
+10-13 18:02:48.993 17639 20532 I GoLog   : time="2026-10-13T10:02:48.991464225Z" level=info msg="Start initial provider github_domain"
+10-13 18:02:48.994 17639 20532 I GoLog   : time="2026-10-13T10:02:48.994037662Z" level=info msg="Start initial provider huggingface_domain"
+10-13 18:02:48.997 17639 20532 I GoLog   : time="2026-10-13T10:02:48.992143027Z" level=info msg="Start initial provider tiktok_domain"
+10-13 18:02:50.772 17639 20532 I GoLog   : time="2026-10-13T10:02:50.771823287Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.772 17639 20532 I GoLog   : time="2026-10-13T10:02:50.772706464Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.773 17639 20532 I GoLog   : time="2026-10-13T10:02:50.771891672Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.782 17639 21090 I GoLog   : time="2026-10-13T10:02:50.782589172Z" level=info msg="[TCP] mihomo --> gitee.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.802 17639 20496 I exclash.android: Compiler allocated 4211KB to compile void vs.c(by0, wx0, bu0, f3, w80, w80, w80, w80, a90, a90, t90, int, int)
+10-13 18:02:50.805 17639 20539 I GoLog   : time="2026-10-13T10:02:50.805021360Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.805 17639 20539 I GoLog   : time="2026-10-13T10:02:50.805590110Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.807 17639 20539 I GoLog   : time="2026-10-13T10:02:50.807011308Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.807 17639 20539 I GoLog   : time="2026-10-13T10:02:50.807119953Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.811 17639 20532 I GoLog   : time="2026-10-13T10:02:50.811173808Z" level=info msg="[TCP] mihomo --> gitee.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.811 17639 20532 I GoLog   : time="2026-10-13T10:02:50.811813130Z" level=info msg="[TCP] mihomo --> github.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.812 17639 20532 I GoLog   : time="2026-10-13T10:02:50.811889276Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.814 17639 20529 I GoLog   : time="2026-10-13T10:02:50.814802870Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.815 17639 20539 I GoLog   : time="2026-10-13T10:02:50.815419485Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.816 17639 20539 I GoLog   : time="2026-10-13T10:02:50.816418026Z" level=info msg="[TCP] mihomo --> github.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.817 17639 20532 I GoLog   : time="2026-10-13T10:02:50.816697870Z" level=info msg="[TCP] mihomo --> gitee.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.817 17639 20529 I GoLog   : time="2026-10-13T10:02:50.817198599Z" level=info msg="[TCP] mihomo --> github.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.818 17639 20529 I GoLog   : time="2026-10-13T10:02:50.818346985Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.818 17639 21091 I GoLog   : time="2026-10-13T10:02:50.818599953Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.820 17639 21090 I GoLog   : time="2026-10-13T10:02:50.820285943Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.820 17639 21091 I GoLog   : time="2026-10-13T10:02:50.820613755Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.821 17639 21091 I GoLog   : time="2026-10-13T10:02:50.820923443Z" level=info msg="[TCP] mihomo --> github.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.825 17639 21091 I GoLog   : time="2026-10-13T10:02:50.821373287Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.827 17639 21090 I GoLog   : time="2026-10-13T10:02:50.826897401Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.827 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827076255Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.827 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827294485Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.828 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827360891Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.828 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827517922Z" level=info msg="[TCP] mihomo --> github.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.828 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827526776Z" level=info msg="[TCP] mihomo --> github.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.828 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827610162Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.828 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827400526Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.828 17639 21090 I GoLog   : time="2026-10-13T10:02:50.827816516Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:50.829 17639 21090 I GoLog   : time="2026-10-13T10:02:50.828186516Z" level=info msg="[TCP] mihomo --> github.com:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:51.598 17639 21090 I GoLog   : time="2026-10-13T10:02:51.598060995Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:52.026 17639 20539 I GoLog   : time="2026-10-13T10:02:52.025244588Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:52.026 17639 20539 I GoLog   : time="2026-10-13T10:02:52.026061203Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:52.037 17639 20532 I GoLog   : time="2026-10-13T10:02:52.037590578Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:52.042 17639 21092 I GoLog   : time="2026-10-13T10:02:52.042083078Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:52.062 17639 21090 I GoLog   : time="2026-10-13T10:02:52.062109797Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:52.064 17639 21087 I GoLog   : time="2026-10-13T10:02:52.064672349Z" level=info msg="[TCP] mihomo --> w6yn3.no-mad-world.club:443 using DIRECT"
+10-13 18:02:52.159 17639 20529 I GoLog   : time="2026-10-13T10:02:52.158611515Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:52.159 17639 21087 I GoLog   : time="2026-10-13T10:02:52.159449901Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:52.489 17639 21092 I GoLog   : time="2026-10-13T10:02:52.488786515Z" level=error msg="initial rule provider custom_cn error: 403 Forbidden"
+10-13 18:02:52.502 17639 20532 I GoLog   : time="2026-10-13T10:02:52.502126411Z" level=error msg="initial rule provider reddit_domain error: mkdir /sdcard/.config: permission denied"
+10-13 18:02:52.528 17639 21087 I GoLog   : time="2026-10-13T10:02:52.528092244Z" level=info msg="[TCP] mihomo --> 223.5.5.5:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:02:52.531 17639 20532 I GoLog   : time="2026-10-13T10:02:52.530877036Z" level=info msg="[TCP] mihomo --> 223.5.5.5:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:02:52.544 17639 21090 I GoLog   : time="2026-10-13T10:02:52.543828026Z" level=info msg="[TCP] mihomo --> 120.53.53.53:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:02:52.544 17639 21087 I GoLog   : time="2026-10-13T10:02:52.543933703Z" level=info msg="[TCP] mihomo --> 120.53.53.53:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:02:52.547 17639 21090 I GoLog   : time="2026-10-13T10:02:52.547402661Z" level=error msg="initial rule provider custom_!cn error: 403 Forbidden"
+10-13 18:02:52.575 17639 21090 I GoLog   : time="2026-10-13T10:02:52.575141463Z" level=error msg="initial rule provider autodesk_domain error: mkdir /sdcard/.config: permission denied"
+10-13 18:02:52.619 17639 20532 I GoLog   : time="2026-10-13T10:02:52.611657765Z" level=error msg="initial rule provider custom_reject error: 403 Forbidden"
+10-13 18:02:52.849 17639 21090 I GoLog   : time="2026-10-13T10:02:52.848424744Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:02:52.850 17639 20529 I GoLog   : time="2026-10-13T10:02:52.850178234Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:02:52.850 17639 21090 I GoLog   : time="2026-10-13T10:02:52.850315786Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:02:52.896 17639 21090 I GoLog   : time="2026-10-13T10:02:52.896618078Z" level=error msg="[Provider] IKUUU pull error: mkdir /sdcard/.config: permission denied"
+10-13 18:02:52.968 17639 20529 I GoLog   : time="2026-10-13T10:02:52.968062348Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:53.023 17639 20529 I GoLog   : time="2026-10-13T10:02:53.022766880Z" level=error msg="[Provider] custom_!cn pull error: 403 Forbidden"
+10-13 18:02:53.025 17639 20540 I GoLog   : time="2026-10-13T10:02:53.025492557Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:53.043 17639 20540 I GoLog   : time="2026-10-13T10:02:53.042863494Z" level=error msg="[Provider] custom_reject pull error: 403 Forbidden"
+10-13 18:02:53.093 17639 20540 I GoLog   : time="2026-10-13T10:02:53.092845682Z" level=error msg="[Provider] custom_cn pull error: 403 Forbidden"
+10-13 18:02:53.476 17639 20529 I GoLog   : time="2026-10-13T10:02:53.476570682Z" level=info msg="External UI downloading ..."
+10-13 18:02:53.973 17639 20529 I GoLog   : time="2026-10-13T10:02:53.973080942Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:54.084 17639 20539 I GoLog   : time="2026-10-13T10:02:54.083832088Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:54.115  1433  1471 W BatteryStatsService: Unknown sensor handle 0 received in noteWakeupSensorEvent
+10-13 18:02:54.243 17639 20539 I GoLog   : time="2026-10-13T10:02:54.243156619Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:54.509 17639 20532 I GoLog   : time="2026-10-13T10:02:54.509420317Z" level=error msg="[Provider] reddit_domain pull error: mkdir /sdcard/.config: permission denied"
+10-13 18:02:54.717 17639 21090 I GoLog   : time="2026-10-13T10:02:54.717517660Z" level=error msg="[Provider] autodesk_domain pull error: mkdir /sdcard/.config: permission denied"
+10-13 18:02:55.148 17639 20529 I GoLog   : time="2026-10-13T10:02:55.147719535Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:55.182 17639 20506 I exclash.android: dgc_arg: 2048KB,8192KB
+10-13 18:02:56.559 17639 20539 I GoLog   : time="2026-10-13T10:02:56.558616514Z" level=info msg="[TCP] mihomo --> release-assets.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:02:59.328 17639 20532 I GoLog   : time="2026-10-13T10:02:59.328021929Z" level=error msg="Error downloading UI: can't extract compressed file: mkdir /sdcard/.config: permission denied"
+10-13 18:02:59.328 17639 20532 I GoLog   : time="2026-10-13T10:02:59.328722971Z" level=info msg="[flexclash] external-controller started at 127.0.0.1:9090 (secret 36 chars)"
+10-13 18:02:59.329 17639 20532 I GoLog   : time="2026-10-13T10:02:59.328811513Z" level=info msg="[flexclash] config hot-reloaded: /data/user/0/com.flexclash.android/files/profiles/14e7ed12-289c-4ef2-aa0a-51fa998907b5.yaml.tmp"
+10-13 18:02:59.329 17639 20532 I GoLog   : time="2026-10-13T10:02:59.328870783Z" level=info msg="RESTful API listening at: 127.0.0.1:9090"
+10-13 18:02:59.330 17639 20539 I GoLog   : time="2026-10-13T10:02:59.330477346Z" level=info msg="Start initial configuration in progress"
+10-13 18:02:59.331 17639 20539 I GoLog   : time="2026-10-13T10:02:59.330997033Z" level=info msg="Geodata Loader mode: memconservative"
+10-13 18:02:59.331 17639 20539 I GoLog   : time="2026-10-13T10:02:59.331063961Z" level=info msg="Geosite Matcher implementation: succinct"
+10-13 18:02:59.331 17639 20539 I GoLog   : time="2026-10-13T10:02:59.331710263Z" level=warning msg="custom_cn provider is Classical, only matching it contain domain rule"
+10-13 18:02:59.332 17639 20539 I GoLog   : time="2026-10-13T10:02:59.331862711Z" level=warning msg="custom_!cn provider is Classical, only matching it contain domain rule"
+10-13 18:02:59.332 17639 20539 I GoLog   : time="2026-10-13T10:02:59.331929117Z" level=warning msg="custom_cn provider is Classical, only matching it contain domain rule"
+10-13 18:02:59.332 17639 20539 I GoLog   : time="2026-10-13T10:02:59.332055106Z" level=info msg="Initial configuration complete, total time: 1ms"
+10-13 18:02:59.332 17639 20539 I GoLog   : time="2026-10-13T10:02:59.332150315Z" level=info msg="[flexclash] no live tun; forcing tun.enable=false in reloaded config"
+10-13 18:02:59.332 17639 20539 I GoLog   : time="2026-10-13T10:02:59.332283544Z" level=info msg="Sniffer is loaded and working"
+10-13 18:02:59.333 17639 21087 I GoLog   : time="2026-10-13T10:02:59.332644429Z" level=info msg="Start initial compatible provider default"
+10-13 18:02:59.333 17639 21087 I GoLog   : time="2026-10-13T10:02:59.333023856Z" level=info msg="Start initial provider IKUUU"
+10-13 18:02:59.333 17639 21087 I GoLog   : time="2026-10-13T10:02:59.333115419Z" level=info msg="Start initial compatible provider PROXY"
+10-13 18:02:59.748 17639 20532 I GoLog   : time="2026-10-13T10:02:59.747397867Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:59.748 17639 20532 I GoLog   : time="2026-10-13T10:02:59.747850471Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:59.758 17639 20529 I GoLog   : time="2026-10-13T10:02:59.758118283Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:59.769 17639 20529 I GoLog   : time="2026-10-13T10:02:59.761489533Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:59.769 17639 20529 I GoLog   : time="2026-10-13T10:02:59.764013075Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:59.769 17639 20529 I GoLog   : time="2026-10-13T10:02:59.765452033Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:59.769 17639 20529 I GoLog   : time="2026-10-13T10:02:59.767358231Z" level=info msg="[TCP] mihomo --> 1.1.1.1:443 match Match using PROXY[bytevirt_new]"
+10-13 18:02:59.769 17639 20529 I GoLog   : time="2026-10-13T10:02:59.769334794Z" level=info msg="[TCP] mihomo --> 8.8.8.8:443 match Match using PROXY[bytevirt_new]"
+10-13 18:03:00.237 17639 21087 I GoLog   : time="2026-10-13T10:03:00.236791304Z" level=info msg="[TCP] mihomo --> w6yn3.no-mad-world.club:443 using DIRECT"
+10-13 18:03:01.103 17639 21087 I GoLog   : time="2026-10-13T10:03:01.103478179Z" level=error msg="initial proxy provider IKUUU error: mkdir /sdcard/.config: permission denied"
+10-13 18:03:01.104 17639 21087 I GoLog   : time="2026-10-13T10:03:01.103873595Z" level=info msg="Start initial provider microsoft_domain"
+10-13 18:03:01.104 17639 21091 I GoLog   : time="2026-10-13T10:03:01.104087710Z" level=info msg="Start initial provider github_domain"
+10-13 18:03:01.105 17639 20540 I GoLog   : time="2026-10-13T10:03:01.104095210Z" level=info msg="Start initial provider google_domain"
+10-13 18:03:01.105 17639 21091 I GoLog   : time="2026-10-13T10:03:01.104100522Z" level=info msg="Start initial provider telegram_domain"
+10-13 18:03:01.105 17639 21091 I GoLog   : time="2026-10-13T10:03:01.104105887Z" level=info msg="Start initial provider gfw_domain"
+10-13 18:03:01.105 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104094637Z" level=info msg="Start initial provider ai_domain"
+10-13 18:03:01.105 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104112866Z" level=info msg="Start initial provider paypal_domain"
+10-13 18:03:01.106 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104117918Z" level=info msg="Start initial provider apple_ip"
+10-13 18:03:01.106 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104122033Z" level=info msg="Start initial provider geolocation_!cn_domain"
+10-13 18:03:01.106 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104126668Z" level=info msg="Start initial provider custom_cn"
+10-13 18:03:01.107 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104132710Z" level=info msg="Start initial provider youtube_domain"
+10-13 18:03:01.107 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104137710Z" level=info msg="Start initial provider netflix_domain"
+10-13 18:03:01.107 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104142137Z" level=info msg="Start initial provider apple_domain"
+10-13 18:03:01.108 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104146877Z" level=info msg="Start initial provider huggingface_domain"
+10-13 18:03:01.108 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104152241Z" level=info msg="Start initial provider custom_reject"
+10-13 18:03:01.109 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104159429Z" level=info msg="Start initial provider onedrive_domain"
+10-13 18:03:01.109 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104163595Z" level=info msg="Start initial provider private_ip"
+10-13 18:03:01.109 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104167970Z" level=info msg="Start initial provider speedtest_domain"
+10-13 18:03:01.109 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104176199Z" level=info msg="Start initial provider cn_ip"
+10-13 18:03:01.109 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104409585Z" level=info msg="Start initial provider ai_ip"
+10-13 18:03:01.111 17639 20532 I GoLog   : time="2026-10-13T10:03:01.104417502Z" level=info msg="Start initial provider custom_!cn"
+10-13 18:03:01.111 17639 20539 I GoLog   : time="2026-10-13T10:03:01.104425418Z" level=info msg="Start initial provider tiktok_domain"
+10-13 18:03:01.112 17639 20529 I GoLog   : time="2026-10-13T10:03:01.104442554Z" level=info msg="Start initial provider netflix_ip"
+10-13 18:03:01.112 17639 21091 I GoLog   : time="2026-10-13T10:03:01.104497866Z" level=info msg="Start initial provider autodesk_domain"
+10-13 18:03:01.112 17639 21091 I GoLog   : time="2026-10-13T10:03:01.104430574Z" level=info msg="Start initial provider google_ip"
+10-13 18:03:01.113 17639 21091 I GoLog   : time="2026-10-13T10:03:01.104474116Z" level=info msg="Start initial provider reddit_domain"
+10-13 18:03:01.114 17639 20532 I GoLog   : time="2026-10-13T10:03:01.104460939Z" level=info msg="Start initial provider cn_domain"
+10-13 18:03:01.114 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104479845Z" level=info msg="Start initial provider private_domain"
+10-13 18:03:01.114 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104485106Z" level=info msg="Start initial provider cn_bing_domain"
+10-13 18:03:01.114 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104490731Z" level=info msg="Start initial provider adobe_blob"
+10-13 18:03:01.115 17639 21087 I GoLog   : time="2026-10-13T10:03:01.104559637Z" level=info msg="Start initial provider telegram_ip"
+10-13 18:03:01.116 17639 20539 I GoLog   : time="2026-10-13T10:03:01.104435574Z" level=info msg="Start initial provider douyin_domain"
+10-13 18:03:01.161 17639 21090 I GoLog   : time="2026-10-13T10:03:01.161695522Z" level=info msg="[TCP] mihomo --> w6yn3.no-mad-world.club:443 using DIRECT"
+10-13 18:03:01.459 17639 20529 I GoLog   : time="2026-10-13T10:03:01.458048231Z" level=info msg="[TCP] mihomo --> 120.53.53.53:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:01.461 17639 20540 I GoLog   : time="2026-10-13T10:03:01.461262293Z" level=info msg="[TCP] mihomo --> 223.5.5.5:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:01.635 17639 20539 I GoLog   : time="2026-10-13T10:03:01.634895783Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:01.635 17639 21091 I GoLog   : time="2026-10-13T10:03:01.635097605Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:01.635 17639 21091 I GoLog   : time="2026-10-13T10:03:01.635445939Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:01.754 17639 21091 I GoLog   : time="2026-10-13T10:03:01.754012970Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:01.756 17639 21091 I GoLog   : time="2026-10-13T10:03:01.756048022Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:01.824 17639 20529 I GoLog   : time="2026-10-13T10:03:01.823307710Z" level=error msg="initial rule provider custom_!cn error: 403 Forbidden"
+10-13 18:03:01.835 17639 20532 I GoLog   : time="2026-10-13T10:03:01.834826720Z" level=error msg="initial rule provider custom_cn error: 403 Forbidden"
+10-13 18:03:01.839 17639 20532 I GoLog   : time="2026-10-13T10:03:01.839002241Z" level=error msg="initial rule provider custom_reject error: 403 Forbidden"
+10-13 18:03:01.860 17639 20529 I GoLog   : time="2026-10-13T10:03:01.860386251Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:01.873 17639 20529 I GoLog   : time="2026-10-13T10:03:01.873406564Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:01.874 17639 20532 I GoLog   : time="2026-10-13T10:03:01.874208387Z" level=info msg="[TCP] mihomo --> gitee.com:443 match RuleSet(cn_ip) using DIRECT"
+10-13 18:03:02.050 17639 20532 I GoLog   : time="2026-10-13T10:03:02.050663647Z" level=error msg="[Provider] IKUUU pull error: mkdir /sdcard/.config: permission denied"
+10-13 18:03:02.059 17639 20532 I GoLog   : time="2026-10-13T10:03:02.059821668Z" level=error msg="[Provider] custom_!cn pull error: 403 Forbidden"
+10-13 18:03:02.061 17639 20532 I GoLog   : time="2026-10-13T10:03:02.061574168Z" level=error msg="[Provider] custom_cn pull error: 403 Forbidden"
+10-13 18:03:02.086 17639 20532 I GoLog   : time="2026-10-13T10:03:02.085820314Z" level=error msg="[Provider] custom_reject pull error: 403 Forbidden"
+10-13 18:03:03.285 17639 20532 I GoLog   : time="2026-10-13T10:03:03.285225626Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:03.286 17639 20532 I GoLog   : time="2026-10-13T10:03:03.286146719Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:03.792 17639 20529 I GoLog   : time="2026-10-13T10:03:03.791841511Z" level=error msg="initial rule provider reddit_domain error: mkdir /sdcard/.config: permission denied"
+10-13 18:03:03.839 17639 20529 I GoLog   : time="2026-10-13T10:03:03.839284896Z" level=error msg="initial rule provider autodesk_domain error: mkdir /sdcard/.config: permission denied"
+10-13 18:03:03.848 17639 21090 I GoLog   : time="2026-10-13T10:03:03.848250938Z" level=info msg="External UI downloading ..."
+10-13 18:03:04.159  1433  2660 W BatteryStatsService: Unknown sensor handle 0 received in noteWakeupSensorEvent
+10-13 18:03:04.221 17639 20529 I GoLog   : time="2026-10-13T10:03:04.220930782Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:04.249 17639 21087 I GoLog   : time="2026-10-13T10:03:04.249443959Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:04.274 17639 20539 I GoLog   : time="2026-10-13T10:03:04.273863594Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:05.297 17639 20539 I GoLog   : time="2026-10-13T10:03:05.296646875Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:05.423 17639 21091 I GoLog   : time="2026-10-13T10:03:05.423550208Z" level=info msg="[TCP] mihomo --> raw.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:05.439 17639 21091 I GoLog   : time="2026-10-13T10:03:05.439054583Z" level=info msg="[TCP] mihomo --> github.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:05.779 17639 21091 I GoLog   : time="2026-10-13T10:03:05.779132239Z" level=error msg="[Provider] autodesk_domain pull error: mkdir /sdcard/.config: permission denied"
+10-13 18:03:05.851 17639 21091 I GoLog   : time="2026-10-13T10:03:05.851500573Z" level=error msg="[Provider] reddit_domain pull error: mkdir /sdcard/.config: permission denied"
+10-13 18:03:06.849 17639 21087 I GoLog   : time="2026-10-13T10:03:06.848996822Z" level=info msg="[TCP] mihomo --> release-assets.githubusercontent.com:443 match RuleSet(github_domain) using PROXY[bytevirt_new]"
+10-13 18:03:09.155 17639 20506 I exclash.android: dgc_arg: 2048KB,8192KB
+10-13 18:03:09.522 17639 20540 I GoLog   : time="2026-10-13T10:03:09.522319425Z" level=error msg="Error downloading UI: can't extract compressed file: mkdir /sdcard/.config: permission denied"
+10-13 18:03:09.522 17639 20540 I GoLog   : time="2026-10-13T10:03:09.522596196Z" level=info msg="[flexclash] external-controller started at 127.0.0.1:9090 (secret 36 chars)"
+10-13 18:03:09.522 17639 20542 I ProfileImporter: [Probe] 落盘完成：13141 bytes（已净化，ADR-024/026）
+10-13 18:03:09.523 17639 20542 I ProfileImporter: profile imported: 本地配置 (13141 bytes)
+10-13 18:03:09.523 17639 20540 I GoLog   : time="2026-10-13T10:03:09.522811248Z" level=info msg="[flexclash] config hot-reloaded: /data/user/0/com.flexclash.android/files/profiles/14e7ed12-289c-4ef2-aa0a-51fa998907b5.yaml"
+10-13 18:03:09.523 17639 20540 I GoLog   : time="2026-10-13T10:03:09.522841821Z" level=error msg="External controller serve error: http: Server closed"
+10-13 18:03:09.523 17639 20540 I GoLog   : time="2026-10-13T10:03:09.523493332Z" level=info msg="RESTful API listening at: 127.0.0.1:9090"
+10-13 18:03:12.888 17639 21112 I Probe   : config=config.yaml size=324 vpnMode=false dns.enable=false enhanced-mode=null dns.listen=null fake-ip-range=null upstream≈0
+10-13 18:03:12.888 17639 21112 I Probe   : tun.enable=false stack=null dns-hijack=[]
+10-13 18:03:12.888 17639 21112 I Probe   : mode=direct MATCH/FINAL规则数=1 proxy-providers=0行 顶层 proxies=0行
+10-13 18:03:12.888 17639 20540 I GoLog   : time="2026-10-13T10:03:12.888510778Z" level=info msg="[flexclash] home dir set to /data/user/0/com.flexclash.android/files"
+10-13 18:03:12.889 17639 20540 I GoLog   : time="2026-10-13T10:03:12.888899476Z" level=info msg="Start initial configuration in progress"
+10-13 18:03:12.889 17639 20540 I GoLog   : time="2026-10-13T10:03:12.889094528Z" level=info msg="Geodata Loader mode: memconservative"
+10-13 18:03:12.889 17639 20529 I GoLog   : time="2026-10-13T10:03:12.889139372Z" level=info msg="Geosite Matcher implementation: succinct"
+10-13 18:03:12.896 17639 20539 I GoLog   : time="2026-10-13T10:03:12.889191507Z" level=info msg="Initial configuration complete, total time: 0ms"
+10-13 18:03:12.896 17639 20539 I GoLog   : time="2026-10-13T10:03:12.889285310Z" level=info msg="Sniffer is closed"
+10-13 18:03:12.896 17639 20539 I GoLog   : time="2026-10-13T10:03:12.889576768Z" level=info msg="Mixed(http+socks) proxy listening at: 127.0.0.1:7890"
+10-13 18:03:12.896 17639 20539 I GoLog   : time="2026-10-13T10:03:12.889696039Z" level=info msg="Start initial compatible provider default"
+10-13 18:03:12.905 17639 21087 I GoLog   : time="2026-10-13T10:03:12.905126716Z" level=info msg="[flexclash] external-controller started at 127.0.0.1:9090 (secret 36 chars)"
+10-13 18:03:12.905 17639 21087 I GoLog   : time="2026-10-13T10:03:12.905720935Z" level=error msg="External controller serve error: http: Server closed"
+10-13 18:03:12.905 17639 21087 I GoLog   : time="2026-10-13T10:03:12.905796560Z" level=info msg="RESTful API listening at: 127.0.0.1:9090"
+10-13 18:03:12.906 17639 21087 I GoLog   : time="2026-10-13T10:03:12.906006872Z" level=info msg="[flexclash] core applied config: /data/user/0/com.flexclash.android/files/config.yaml"
+10-13 18:03:12.918 17639 21132 I ConnectionWsClient: connection stream connected
+10-13 18:03:13.013  1433  1982 I ActivityTaskManager: Displayed com.android.vpndialogs/.ConfirmDialog for user 0: +157ms
+10-13 18:03:13.714 17639 21164 I ProxyClient: memory stream connected
+10-13 18:03:13.715 17639 20541 I ProxyClient: [Probe] provider 'default' type=Proxy nodes=2 vehicle=? updatedAt=0001-01-01T00:00:00Z
+10-13 18:03:13.715 17639 20541 I ProxyClient: [Probe] providers 总数=1 合并节点=2
+10-13 18:03:13.716 17639 20541 I ProxyClient: [Probe] proxies 总条目=7 识别为组=1 组内节点合计=2 DIRECT=true REJECT=true
+10-13 18:03:13.716 17639 20541 I ProxyClient: [Probe]   组 'GLOBAL' type=Selector nodes=2 now=DIRECT 样例节点=DIRECT(Direct), REJECT(Reject)
+10-13 18:03:13.716 17639 20541 W ProxyClient: [Probe] ★ 组内节点几乎为 0 —— 说明订阅未生效或节点都在 proxy-providers 里（provider 未拉到）
+10-13 18:03:13.716 17639 20541 I ProxyController: proxy groups loaded: 1
+10-13 18:03:14.096 17639 21091 I GoLog   : time="2026-10-13T10:03:14.094815674Z" level=info msg="[flexclash] host-held tun fd registered: 127"
+10-13 18:03:14.108 17639 21091 I GoLog   : time="2026-10-13T10:03:14.108320465Z" level=info msg="Start initial configuration in progress"
+10-13 18:03:14.108 17639 21091 I GoLog   : time="2026-10-13T10:03:14.108592028Z" level=info msg="Geodata Loader mode: memconservative"
+10-13 18:03:14.108 17639 21091 I GoLog   : time="2026-10-13T10:03:14.108701090Z" level=info msg="Geosite Matcher implementation: succinct"
+10-13 18:03:14.108 17639 21091 I GoLog   : time="2026-10-13T10:03:14.108837757Z" level=info msg="Initial configuration complete, total time: 0ms"
+10-13 18:03:14.145 17639 20541 I Probe   : config=14e7ed12-289c-4ef2-aa0a-51fa998907b5.yaml size=13141 vpnMode=true dns.enable=true enhanced-mode=fake-ip dns.listen=null fake-ip-range=198.18.0.1/16 upstream≈9
+10-13 18:03:14.146 17639 20541 I Probe   : tun.enable=true stack=gvisor dns-hijack=[dns-hijack:,- any:53,- tcp://any:53]
+10-13 18:03:14.146 17639 20541 I Probe   : DNS/隧道配置自洽：fake-ip 已启用且 198.18.0.2 在网段内、DNS 劫持已开
+10-13 18:03:14.146 17639 20541 I Probe   : mode=rule MATCH/FINAL规则数=1 proxy-providers=20行 顶层 proxies=5行
+10-13 18:03:14.148 17639 20532 I GoLog   : time="2026-10-13T10:03:14.148703486Z" level=info msg="Sniffer is loaded and working"
+10-13 18:03:14.149 17639 20532 I GoLog   : time="2026-10-13T10:03:14.149035986Z" level=info msg="Mixed(http+socks) proxy listening at: [::]:7890"
+10-13 18:03:14.149 17639 20529 I GoLog   : time="2026-10-13T10:03:14.149393382Z" level=error msg="[flexclash] StartWithTun panic: runtime error: invalid memory address or nil pointer dereference\ngoroutine 1428 [running, locked to thread]:\nruntime/debug.Stack()\n\t/opt/homebrew/Cellar/go/1.27.2/libexec/src/runtime/debug/stack.go:26 +0x64\ngithub.com/flexclash/core/mobile.recoverToError({0x6dd427d393, 0xc}, 0x6d5c043d90)\n\t/Users/rik/flexclash/go-core/mobile/panic_guard.go:27 +0x3c\npanic({0x6dd760bc48?, 0x6dd806a4d0?})\n\t/opt/homebrew/Cellar/go/1.27.2/libexec/src/runtime/panic.go:859 +0x120\ngithub.com/metacubex/mihomo/listener/sing_tun.(*Listener).Close(0x0)\n\t/Users/rik/go/pkg/mod/github.com/metacubex/mihomo@v1.19.32/listener/sing_tun/server.go:671 +0x24\ngithub.com/metacubex/mihomo/listener/sing_tun.New.func5()\n\t/Users/rik/go/pkg/mod/github.com/metacubex/mihomo@v1.19.32/listener/sing_tun/server.go:328 +0x30\ngithub.com/metacubex/mihomo/listener/sing_tun.New({0x1, {0x6d89cdc440, 0xa}, 0x0, {0x6d892f9040, 0x2, 0x2}, 0x0, 0x0, 0x5dc, ...}, ...)\
+10-13 18:03:14.149 17639 20529 I GoLog   : n\t/Users/rik/go/pkg/mod/github.com/metacubex/mihomo@v1.19.32/listener/sing_tun/server.go:549 +0x2b04\ngithub.com/metacubex/mihomo/listener.ReCreateTun({0x1, {0x6d89cdc440, 0xa}, 0x0, {0x6d892f9040, 0x2, 0x2}, 0x0, 0x0, 0x5dc, ...}, ...)\n\t/Users/rik/go/pkg/mod/github.com/metacubex/mihomo@v1.19.32/listener/listener.go:528 +0x1fc\ngithub.com/metacubex/mihomo/hub/executor.updateTun(...)\n\t/Users/rik/go/pkg/mod/github.com/metacubex/mihomo@v1.19.32/hub/executor/executor.go:211\ngithub.com/metacubex/mihomo/hub/executor.ApplyConfig(0x6d894e4240, 0x1)\n\t/Users/rik/go/pkg/mod/github.com/metacubex/mihomo@v1.19.32/hub/executor/executor.go:108 +0x304\ngithub.com/flexclash/core/mobile.start({0x6d89162000?, 0x6d89946d78?}, {0x6d89030060, 0x5b}, 0x7f)\n\t/Users/rik/flexclash/go-core/mobile/mobile.go:207 +0x264\ngithub.com/flexclash/core/mobile.StartWithTun({0x6d89162000?, 0x5b?}, {0x6d89030060?, 0x6dd5ad646c?}, 0x1d?)\n\t/Users/rik/flexclash/go-core/mobile/mobile.go:150 +0x54\nmain.proxymobile__StartWithTun({0xb400006ea
+10-13 18:03:14.149 17639 20529 I GoLog   : 643d730, 0x28, {0x0, 0x0, 0x0, 0x0}}, {0xb400006fe646c690, 0x5b, {0x0, 0x0, ...}}, ...)\n\t/private/var/folders/7_/rk2pyl5d1xz7s5q_6z1d0zh40000gn/T/gomobile-work-31909457/src-android-arm64/gobind/go_mobilemain.go:157 +0x54\n"
+10-13 18:03:14.149 17639 20541 E FlexVpnService: core failed to start with tun
+10-13 18:03:14.150 17639 20529 I GoLog   : time="2026-10-13T10:03:14.149986715Z" level=info msg="[flexclash] host-held tun fd cleared"
+10-13 18:03:14.194 17639 20529 I GoLog   : time="2026-10-13T10:03:14.194321038Z" level=info msg="[flexclash] host-held tun fd cleared"

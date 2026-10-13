@@ -2,7 +2,9 @@ package mobile
 
 import (
 	"fmt"
+	"net/netip"
 	"runtime/debug"
+	"strings"
 	"sync"
 
 	"github.com/metacubex/mihomo/config"
@@ -127,6 +129,108 @@ func ensureConfigRoots(cfg *config.Config) {
 	}
 }
 
+// sanitizeTunForSingTun 剔除会让上游 sing_tun.New 崩溃的字段（ADR-030）。
+//
+// # 上游缺陷
+//
+// listener/sing_tun/server.go 的 New() 结构是：
+//
+//	136: func New(...) (l *Listener, err error) {
+//	     ...              // 233-310：8 处 return nil, err —— 此时 l 仍是 nil
+//	320:     l = &Listener{...}       // ← l 在这里才被分配
+//	326:     defer func() {
+//	327:         if err != nil {
+//	328:             l.Close()    // ★ l == nil → 第一行 l.closed = true 即 panic
+//
+// # 为什么不能注入 DNS.Listen（已实测）
+//
+// 对照实验证明 `dns.listen` 为空**不会**导致 New 失败 ——
+// sing_tun.New 根本不读 cfg.DNS.Listen，它只解析 tun 自己的 DNSHijack。
+// DNS 监听在 dns/server.go:83 处理，addr == "" 时静默 return，只打日志。
+//
+// 而 ADR-023 已让 VpnService.Builder.addDnsServer("198.18.0.2") 接管全设备
+// DNS，再让内核自己 listen 会产生第二个 DNS 入口，语义重复且无必要。
+//
+// # 本函数的策略
+//
+// 与其依赖上游兜底，不如在 ApplyConfig 之前**主动剔除**这些字段：
+// 它们都是可选的（省略即使用默认行为），保留它们只会让整份配置崩掉。
+// 逐项预检后剔除，比事后捕获 panic 更可控—— panic 发生在 sing 库的
+// goroutine 边界，recover 未必抓得到。
+func sanitizeTunForSingTun(cfg *config.Config) {
+	t := &cfg.General.Tun
+
+	// ① dns-hijack：上游对每项做 netip.ParseAddrPort，失败即 return nil → panic。
+	//    合法值形如 "0.0.0.0:53" / "tcp://0.0.0.0:53" / "any:53"。
+	//    逐项校验，只剔除非法项，保留合法的（它们承担 DNS 劫持职责）。
+	if len(t.DNSHijack) > 0 {
+		valid := make([]string, 0, len(t.DNSHijack))
+		for _, d := range t.DNSHijack {
+			if isValidDNSHijack(d) {
+				valid = append(valid, d)
+			} else {
+				log.Warnln("[flexclash] dropped invalid dns-hijack entry %q "+
+					"(upstream would panic on it, ADR-030)", d)
+			}
+		}
+		if len(valid) == 0 {
+			// ★ 不能留空切片语义不清：显式置空并依赖 TUN 的 Inet4Address 推导
+			// （server.go:293 会自动为每个 Inet4 地址加 :53）。
+			t.DNSHijack = nil
+		} else {
+			t.DNSHijack = valid
+		}
+	}
+
+	// ② include/exclude uid range、port range、mac address（ADR-030）：
+	//    这些字段的**字符串解析**在上游 New() 里同样发生在 l 分配之前，
+	//    解析失败即 return nil → panic。
+	//    它们在 Android 上**一律无意义**（VpnService 不支持按 uid/mac/port 分流），
+	//    直接清空最干净，也不会改变实际分流行为。
+	//    字段名取自 listener/config/tun.go（已逐个核对，含 Range 后缀）。
+	if len(t.IncludeUIDRange) > 0 || len(t.ExcludeUIDRange) > 0 ||
+		len(t.IncludeUID) > 0 || len(t.ExcludeUID) > 0 {
+		log.Warnln("[flexclash] cleared tun uid filters " +
+			"(unsupported on Android, upstream would panic, ADR-030)")
+		t.IncludeUID = nil
+		t.ExcludeUID = nil
+		t.IncludeUIDRange = nil
+		t.ExcludeUIDRange = nil
+	}
+	if len(t.ExcludeSrcPort) > 0 || len(t.ExcludeSrcPortRange) > 0 ||
+		len(t.ExcludeDstPort) > 0 || len(t.ExcludeDstPortRange) > 0 {
+		log.Warnln("[flexclash] cleared tun port filters " +
+			"(unsupported on Android, upstream would panic, ADR-030)")
+		t.ExcludeSrcPort = nil
+		t.ExcludeSrcPortRange = nil
+		t.ExcludeDstPort = nil
+		t.ExcludeDstPortRange = nil
+	}
+	if len(t.IncludeMACAddress) > 0 || len(t.ExcludeMACAddress) > 0 {
+		log.Warnln("[flexclash] cleared tun mac filters " +
+			"(unsupported on Android, upstream would panic, ADR-030)")
+		t.IncludeMACAddress = nil
+		t.ExcludeMACAddress = nil
+	}
+}
+
+// isValidDNSHijack 复刻上游 server.go:279-287 的解析规则。
+//
+//	若含 "://" 取其后半段
+//	"any" → "0.0.0.0"
+//	netip.ParseAddrPort 必须成功
+func isValidDNSHijack(d string) bool {
+	if d == "" {
+		return false
+	}
+	if idx := strings.Index(d, "://"); idx >= 0 {
+		d = d[idx+3:]
+	}
+	d = strings.Replace(d, "any", "0.0.0.0", 1)
+	_, err := netip.ParseAddrPort(d)
+	return err == nil
+}
+
 // Start 初始化并启动 / 热重载 Mihomo 内核。
 //
 //	homeDir   Android 沙盒绝对路径，必须来自 context.filesDir.absolutePath
@@ -177,6 +281,7 @@ func start(homeDir string, configPath string, tunFd int) error {
 	// ★★ ADR-028：解析成功 ≠ 结构完整。极简配置会让 General 等根指针为 nil，
 	// 后续任何字段访问都会 panic。必须在**第一次访问 cfg 之前**补齐。
 	ensureConfigRoots(cfg)
+	sanitizeTunForSingTun(cfg)
 
 	if tunFd > 0 {
 		// 注入 VpnService 建立的 fd。
@@ -295,6 +400,7 @@ func Reload(configPath string) (err error) {
 	// ★★ ADR-028：与 start 同一理由 —— 导入的是用户手写配置，
 	// Reload 是三条通道共同的落盘后校验路径，同样可能拿到空壳配置。
 	ensureConfigRoots(cfg)
+	sanitizeTunForSingTun(cfg)
 
 	// ★ 关键：继承当前运行中的 TUN 状态，否则热切换会拆掉隧道。
 	//

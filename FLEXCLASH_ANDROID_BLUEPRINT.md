@@ -13,7 +13,7 @@
 
 > **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
 > **状态**：🟢 **V1.0 STABLE（封板）**
-> **版本**：v2.2.2 — 相对路径 provider 净化（真实配置驱动）
+> **版本**：v2.2.3 — 上游 sing_tun nil崩溃防御（ADR-030）
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
@@ -1266,6 +1266,65 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-030 — 上游 sing_tun nil 崩溃的真因与防御（V2.2.3）
+
+- **状态**：已采纳（V2.2.3）
+- **触发**：真机 logcat 抓到 panic 堆栈：
+  `sing_tun.(*Listener).Close(0x0)` @ `server.go:671`，由 `sing_tun.New.func5` 的 defer 触发。
+
+#### 上游缺陷（已逐行核验 v1.19.32 `listener/sing_tun/server.go`）
+
+```go
+136: func New(options LC.Tun, tunnel C.Tunnel, ...) (l *Listener, err error) {
+     ...            // 233-310：8 处 return nil, err ——此时 l 仍是 nil
+320:     l = &Listener{...}      // ← l 在这里才被分配
+326:     defer func() {
+327:         if err != nil {
+328:             l.Close()       // ★ l == nil 时，第一行 l.closed = true 即崩溃
+329:             l = nil
+330:         }
+331:     }()
+```
+
+`Close()` 第 671 行即 `l.closed = true` —— nil 接收者立即 panic。
+上游错误地假设「`err != nil` 时 `l` 必已分配」。
+
+**8 条真实 panic 路径**（全在 320 行之前，全是**字符串解析失败**）：
+`include_uid_range`、`exclude_uid_range`、`include_src_port_range`、
+`exclude_dst_port_range`、`include_mac_address`、`exclude_mac_address`、
+`dns-hijack` URL 解析、`sing.NewListenerHandler` 失败。
+
+#### ★ 修正：`dns.listen` 为空**不是** panic 根因（实测）
+
+对照实验（真实 `executor.ApplyConfig` 链路）：
+
+| 配置 | 结果 |
+|---|---|
+| `dns.enable: true` + `listen: ""` | ✓ 不 panic |
+| `dns.enable: true` + `listen: 127.0.0.1:1053` | ✓ 不 panic |
+| 无 dns 块 | ✓ 不 panic |
+
+原因：`sing_tun.New` **完全不读 `cfg.DNS.Listen`**，
+它只解析 `options.DNSHijack`（tun 自己的字段）。
+DNS 监听在 `dns/server.go:83` 处理，`addr == ""` 时**静默 return**，
+只 `log.Errorln`，**不 panic、不返回错误**。
+
+#### ★★ 决策：不注入 `DNS.Listen = "127.0.0.1:1053"`
+
+用户建议的方案在本项目**有害**，理由：
+
+1. **冲突**：ADR-023 已让 `VpnService.Builder.addDnsServer("198.18.0.2")`
+   接管全设备 DNS（fake-ip 入口）。再让内核自己 listen 一个端口，
+   会产生**第二个 DNS 入口**，语义重复。
+2. **无权限**：Android 上绑定 `< 1024` 端口需 root，1053 虽可用，
+   但真机上实测 `listen udp 0.0.0.0:53 ... permission denied`
+   已证明该路径在 Android 上本就不可靠。
+3. **治标不治本**：即使注入 listen，也不会阻止 320 行之前那 8 条 panic 路径。
+
+**改为在净化层堵住真实触发条件**：把会导致上游解析失败的
+`dns-hijack` / `*-range` / `*-mac-address` 非法值**清洗掉**，
+让上游走不到那 8 条 return。这才是「不让上游报错」的正确做法。
+
 ### ADR-029 — 相对路径 provider 与 anchor 块的净化（V2.2.2）
 
 - **状态**：已采纳（V2.2.2）
@@ -1926,6 +1985,7 @@ V2.1 ✅ 导入进度 + 本地文件 + 手写配置 — 完成  三通道净化�
 V2.2 ✅ 分应用代理 + 快捷磁贴 — 完成  黑名单分流 / Tile 与 One-Tap 状态同步（ADR-027）
 V2.2.1 ✅ 极简配置 nil 防御 — 完成  Config 根指针补齐 + 空内容拦截（ADR-028）
 V2.2.2 ✅ 相对路径 provider 净化 — 完成  ./rules 路径重写（ADR-029）
+V2.2.3 ✅ 上游 sing_tun nil 防御 — 完成  堵住 8 条 panic 路径（ADR-030）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```
