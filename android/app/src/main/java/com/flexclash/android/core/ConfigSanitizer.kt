@@ -110,8 +110,28 @@ object ConfigSanitizer {
      */
     private val FORCE_FALSE_KEYS = listOf(
         "auto-route",
+        // ★ ADR-032：这一条曾长期缺席，直接导致真机 TUN 起不来。
+        // 上游 server.go:437-443 强校验 AutoRedirect 必须配 AutoRoute，
+        // 而我们为了绕开 netlink 禁令把 auto-route 强制成了 false ——
+        // 两个改动叠加 ⇒ `auto-route is required by auto-redirect`。
+        // auto-redirect 依赖 netlink/nftables，Android 上本就无法工作。
+        "auto-redirect",
         "auto-detect-interface",
         "strict-route",
+    )
+
+    /**
+     * 需要**区别对待**的键的日志文案（ADR-032）。
+     *
+     * `auto-redirect` 与 `auto-route` 都要置false，但**原因不同**：
+     * - auto-route：netlink 在 Android 被 Google 封禁；
+     * - auto-redirect：与 auto-route 的强校验冲突，留着会让 TUN 完全起不来。
+     *
+     * 混用文案会让人以为只是「netlink 被禁」，看不出「不修就完全不能用」。
+     */
+    private val FALSE_REASONS = mapOf(
+        "auto-redirect" to "与 auto-route 强校验冲突（server.go:441），" +
+            "且依赖 netlink/nftables，Android 下必须禁用",
     )
 
     /**
@@ -134,7 +154,10 @@ object ConfigSanitizer {
             val hit = pattern.containsMatchIn(text)
             if (hit) {
                 text = pattern.replace(text) { m -> "${m.groupValues[1]}false${m.groupValues[3]}" }
-                actions += "$key → false（netlink 在 Android 被禁，必须由 VpnService 接管）"
+                // ADR-032：不同键给不同理由，避免把「强校验冲突」误读成「netlink 禁令」
+                val reason = FALSE_REASONS[key]
+                    ?: "netlink 在 Android 被禁，必须由 VpnService 接管"
+                actions += "$key → false（$reason）"
             }
         }
 

@@ -53,6 +53,22 @@ executor.go:108   updateListeners
           → server.go:671 l.closed = true   ← nil 解引用
 ```
 
+## 补丁仍然必须保留（ADR-032 实证）
+
+ADR-032 修好根因后，`sing_tun.New` 不再因强校验失败，
+所以**这 3 处补丁目前都不会被触发**。
+
+⚠️ 但**不能删**：
+- ADR-032 的 Go 侧兜底（`AutoRedirect = false`）只覆盖本项目的调用路径；
+  补丁 1/2 是上游的**通用**防御，能挡住任何我们没想到的
+  `l == nil` 路径（如未来mihomo 新增的 `return err`）；
+- 补丁 3 的日志是**判断上游是否已修复**的唯一依据。
+
+**删除判据**（全部满足才可删）：
+1. mihomo 上游 `New()` 的 defer 已有 `if l != nil`；
+2. mihomo 上游 `Close()` 入口已有 nil 判断；
+3. 真机 logcat 中不再出现 `[flexclash-patch] sing_tun.New failed`。
+
 ## 升级 mihomo 时的操作
 
 1. 更新 `go.mod` 里的 `require` 版本；

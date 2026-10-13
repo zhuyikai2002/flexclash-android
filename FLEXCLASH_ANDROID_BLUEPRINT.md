@@ -13,7 +13,7 @@
 
 > **文档地位**：本文件是本项目唯一的架构权威（Single Source of Truth）。
 > **状态**：🟢 **V1.0 STABLE（封板）**
-> **版本**：v2.2.4 — 本地补丁上游 nil 崩溃（ADR-031）
+> **版本**：v2.2.5 — auto-redirect 强校验冲突闭环（ADR-032）
 > **基线日期**：2026-10-10
 > **编写环境**：macOS 26.2 / Apple M4 (arm64)
 > **里程碑**：M0 ✅ · M1 ✅ · M2 ✅ · M3 ✅ · M4 ✅ · M5 ✅
@@ -1266,6 +1266,52 @@ nodes += ProxyNode(name, type = member?.optString("type") ?: "—", …)
 它直接告诉用户「这条规则已经处理了 N 条流量」。`missCount` 同理。
 规则列表可能上千条，故 UI 必须限制渲染上限并用 `key = { it.index }`。
 
+### ADR-032 — auto-redirect 与 auto-route 的强校验冲突（V2.2.5）
+
+- **状态**：已采纳（V2.2.5 终极闭环）
+- **触发**：ADR-031 补丁 3 埋的日志给出了**第一条带因果的错误**：
+
+```
+[flexclash-patch] sing_tun.New failed: auto-route is required by auto-redirect
+```
+
+#### 根因（已核验 `third_party/mihomo/listener/sing_tun/server.go:437-443`）
+
+```go
+437: if options.AutoRedirect {
+438:     l.routeAddressMap = make(...)
+439:     l.routeExcludeAddressMap = make(...)
+441:     if !options.AutoRoute {
+442:         return nil, E.New("`auto-route` is required by `auto-redirect`")
+443:     }
+```
+
+ADR-024（V2.0.4）把 `auto-route` 强制为 `false`（netlink 被 Google 封禁），
+**但漏了 `auto-redirect`** —— 它没有进`FORCE_FALSE_KEYS` 白名单。
+
+结果：`auto-redirect: true` + `auto-route: false`
+→ 上游强校验失败 → `return nil` → 落入 ADR-031 的 nil 崩溃路径。
+
+★ 注意：这行在 `l = &Listener{...}`（320行）**之后**，
+所以 ADR-031 的补丁能拦住崩溃，但 **TUN 仍然建不起来**。
+「不崩溃」与「能用」是两回事 —— 本ADR 修的是后者。
+
+#### 双侧防御（Go 侧兜底 + Kotlin 侧净化）
+
+1. **Kotlin `ConfigSanitizer`**：`auto-redirect` 加入 `FORCE_FALSE_KEYS`，
+   并给它**独立的日志文案**（与 `auto-route` 原因不同：
+   前者是 netlink 禁令，后者是**强校验冲突**，留着就会让 TUN 起不来）。
+2. **Go `sanitizeTunForSingTun`**：`cfg.General.Tun.AutoRedirect = false`
+   —— 作为最后一道兜底。理由：ADR-031 已确立「三通道配置的净化不能只靠一层」，
+   Go 侧这一层能覆盖**所有**路径，包括未经 `ProfileImporter` 的调用。
+
+#### 为什么 `auto-redirect` 在 Android 上本就无意义
+
+`auto-redirect` 依赖 `tun.NewAutoRedirect`（netlink/nftables/iptables 重定向），
+Android 无 root 且 netlink 被封；路由与 DNS 劫持均由
+`VpnService.Builder.addRoute("0.0.0.0", 0)` + `addDnsServer("198.18.0.2")`
+负责（ADR-016/023）。所以强制 false **不损失任何功能**。
+
 ### ADR-031 — 本地补丁上游 sing_tun 的 nil 崩溃（V2.2.4）
 
 - **状态**：已采纳（V2.2.4 灾难恢复）
@@ -2046,6 +2092,7 @@ V2.2.1 ✅ 极简配置 nil 防御 — 完成  Config 根指针补齐 + 空内�
 V2.2.2 ✅ 相对路径 provider 净化 — 完成  ./rules 路径重写（ADR-029）
 V2.2.3 ✅ 上游 sing_tun nil 防御 — 完成  堵住 8 条 panic 路径（ADR-030）
 V2.2.4 ✅ 本地补丁上游 nil 崩溃 — 完成  replace + 3 处判空（ADR-031）
+V2.2.5 ✅ auto-redirect 强校验冲突 — 完成  Go+Kotlin 双侧阻断（ADR-032）
 - `/memory` 是**每秒推送的无限流**（非查询端点），必须用 WebSocket 订阅
 - 进程重启后须从 ProfileStore 恢复 activeProfile，否则「开 VPN 不带节点」
 ```

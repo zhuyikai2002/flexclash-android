@@ -160,6 +160,34 @@ func ensureConfigRoots(cfg *config.Config) {
 func sanitizeTunForSingTun(cfg *config.Config) {
 	t := &cfg.General.Tun
 
+	// ③ auto-redirect 强制 false（ADR-032）。
+	//
+	// 上游 server.go:437-443 的强校验：
+	//
+	//	if options.AutoRedirect {
+	//	    ...
+	//	    if !options.AutoRoute {
+	//	        return nil, E.New("`auto-route` is required by `auto-redirect`")
+	//	    }
+	//
+	// 而 ADR-024 为了绕开「netlink 被Google 封禁」已把 AutoRoute 置false。
+	// 两者叠加 ⇒sing_tun.New 必然失败 ⇒ TUN 完全起不来
+	// （真机日志：`[flexclash-patch] sing_tun.New failed:
+	//   auto-route is required by auto-redirect`）。
+	//
+	// auto-redirect 依赖 tun.NewAutoRedirect（netlink/nftables/iptables），
+	// Android 无 root 且 netlink 被封，本就不可用；
+	// 路由与 DNS 劫持由宿主VpnService.Builder 负责（ADR-016/023）。
+	// 因此强制 false **不损失任何功能**，只是消除必然失败的分支。
+	//
+	// 这一层是 Go 侧兜底：即便某条路径绕过了 Kotlin 的 ConfigSanitizer，
+	// 也不会在这里被上游拒绝。
+	if t.AutoRedirect {
+		log.Warnln("[flexclash] auto-redirect -> false " +
+			"(conflicts with forced auto-route=false; Android 下必须 disable, ADR-032)")
+		t.AutoRedirect = false
+	}
+
 	// ① dns-hijack：上游对每项做 netip.ParseAddrPort，失败即 return nil → panic。
 	//    合法值形如 "0.0.0.0:53" / "tcp://0.0.0.0:53" / "any:53"。
 	//    逐项校验，只剔除非法项，保留合法的（它们承担 DNS 劫持职责）。

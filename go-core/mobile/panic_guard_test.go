@@ -217,3 +217,56 @@ func TestIsValidDNSHijack(t *testing.T) {
 		}
 	}
 }
+
+// TestSanitizeTunAutoRedirectConflict（ADR-032）
+//
+// 真机 bug 的精确复现：订阅写 `auto-redirect: true`，
+// 而 ADR-024 已把 `auto-route` 强制为 false → 上游 server.go:441
+// 返回 "auto-route is required by auto-redirect" → TUN 完全起不来。
+//
+// 断言：sanitizeTunForSingTun 之后 AutoRedirect 必须为 false，
+// 且不与 AutoRoute 形成任何矛盾组合。
+func TestSanitizeTunAutoRedirectConflict(t *testing.T) {
+	dir := t.TempDir()
+	constant.SetHomeDir(dir)
+
+	const hostile = `
+mixed-port: 7890
+mode: rule
+proxies: []
+proxy-groups: []
+rules:
+  - MATCH,DIRECT
+tun:
+  enable: true
+  stack: gvisor
+  auto-route: true
+  auto-redirect: true
+  auto-detect-interface: true
+`
+	path := filepath.Join(dir, "conflict.yaml")
+	if err := os.WriteFile(path, []byte(hostile), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	cfg, err := parseForTest(path)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if cfg.General.Tun.AutoRedirect != true {
+		t.Fatal("夹具失效：auto-redirect 未被解析为 true")
+	}
+
+	sanitizeTunForSingTun(cfg)
+	tun := &cfg.General.Tun
+
+	if tun.AutoRedirect {
+		t.Fatal("★ auto-redirect 未被强制为 false（上游 441 行会直接拒绝）")
+	}
+	// 上游的判定条件：AutoRedirect && !AutoRoute → error。
+	// 现在 AutoRedirect 为 false，该分支永远进不去。
+	if tun.AutoRedirect && !tun.AutoRoute {
+		t.Fatal("★ 仍存在 AutoRedirect=true && AutoRoute=false 的矛盾组合")
+	}
+	t.Logf("净化后 AutoRedirect=%v AutoRoute=%v（矛盾组合已消除）",
+		tun.AutoRedirect, tun.AutoRoute)
+}
