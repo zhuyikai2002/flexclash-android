@@ -11,6 +11,11 @@ plugins {
 val appVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 1
 val appVersionName = providers.gradleProperty("versionName").orNull ?: "0.1.0"
 
+// ABI 拆分仅在显式传 -PsplitAbi=true 时启用（CI 发行构建用）。
+// 本地默认关闭：否则 app-debug.apk 会变成 3 个分 ABI 的包，
+// 影响模拟器/真机的日常安装验收流程。
+val splitAbi = providers.gradleProperty("splitAbi").orNull?.toBoolean() ?: false
+
 android {
     namespace = "com.flexclash.android"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -85,6 +90,25 @@ android {
         // 改为 hazeEffect(factory, …) 工厂作用域模型），不存在「升级即可」的路径，
         // 故在此显式豁免版本提示并保留理由。
         disable += "NewerVersionAvailable"
+    }
+
+    // ── ABI 拆分（仅发行构建）──────────────────────────────────
+    // 体积动因：三套 gomobile 内核 so 分别约 73 / 68 / 78 MB，通用包 211 MB，
+    // 对用户下载极不友好。按 ABI 拆分后单包约 67–76 MB。
+    //
+    // 关于 versionCode：AGP 7.0 起不再为 ABI split 自动叠加偏移（旧版的 +1000 步进
+    // 已移除），实测三个包的 versionCode 与 base 完全一致。因此各包之间可以互相
+    // 覆盖安装，不存在"装了某 ABI 包后无法升级"的死锁。
+    //
+    // 仍不产出 universalApk：它对任何设备都只是白带两套无用内核（体积回到 211 MB），
+    // 而 per-ABI 包已覆盖全部目标设备。
+    splits {
+        abi {
+            isEnable = splitAbi
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
     }
 }
 

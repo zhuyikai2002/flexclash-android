@@ -150,7 +150,7 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/secrets/release.jks" \
             -storepass "${{ secrets.FLEXCLASH_KEYSTORE_PASSWORD }}" 2>/dev/null | tail -2
 
-      - name: Build release APK
+      - name: Build release APK (ABI split)
         env:
           FLEXCLASH_KEYSTORE: ${{ runner.temp }}/secrets/release.jks
           FLEXCLASH_KEYSTORE_PASSWORD: ${{ secrets.FLEXCLASH_KEYSTORE_PASSWORD }}
@@ -159,37 +159,70 @@ jobs:
         run: |
           set -euo pipefail
           cd android
+          # -PsplitAbi=true 产出 3 个 per-ABI 包（单包约 70MB，而非通用包 211MB）
           ./gradlew assembleRelease --no-daemon --stacktrace \
             -PversionCode="${{ steps.ver.outputs.code }}" \
-            -PversionName="${{ steps.ver.outputs.name }}"
+            -PversionName="${{ steps.ver.outputs.name }}" \
+            -PsplitAbi=true
 
-      - name: Verify APK signature & metadata
+      - name: Verify APKs (signature / ABI / metadata)
         run: |
           set -euo pipefail
-          APK=android/app/build/outputs/apk/release/app-release.apk
-          test -f "$APK" || { echo "::error::未生成 $APK"; exit 1; }
+          DIR=android/app/build/outputs/apk/release
           BT="$ANDROID_HOME/build-tools/37.0.0"
+          EXPECT_CODE="${{ steps.ver.outputs.code }}"
+          EXPECT_NAME="${{ steps.ver.outputs.name }}"
 
-          echo "── 签名校验（必须为 release keystore，不能是 debug）"
-          "$BT/apksigner" verify --print-certs "$APK" | head -5
-          "$BT/apksigner" verify "$APK" || { echo "::error::APK 签名无效"; exit 1; }
+          shopt -s nullglob
+          APKS=("$DIR"/*-release.apk)
+          if [ "${#APKS[@]}" -ne 3 ]; then
+            echo "::error::期望 3 个 per-ABI 包，实际拿到 ${#APKS[@]} 个"
+            ls -l "$DIR"
+            exit 1
+          fi
 
-          echo "── 版本元数据"
-          "$BT/aapt2" dump badging "$APK" | head -1
+          for apk in "${APKS[@]}"; do
+            name="$(basename "$apk")"
+            echo "── $name"
 
-          echo "── 内核库与资源完整性"
-          unzip -l "$APK" | grep -E "libgojni\.so|assets/config\.yaml" \
-            || { echo "::error::APK 缺少 libgojni.so 或 assets/config.yaml"; exit 1; }
+            # 1) 签名：必须是正式 release keystore，不能是 debug
+            "$BT/apksigner" verify --print-certs "$apk" | grep -E "DN:|SHA-256 digest" || true
+            "$BT/apksigner" verify "$apk" || { echo "::error::$name 签名无效"; exit 1; }
+
+            # 2) 版本号必须与注入值一致
+            #    注意：不能对整行用 .*versionCode= 贪婪匹配——badging 行尾还有
+            #    platformBuildVersionCode='37'，会被一起吃掉。按空格切 token 精确匹配。
+            BADGING_LINE="$("$BT/aapt2" dump badging "$apk" | head -1)"
+            CODE="$(printf '%s' "$BADGING_LINE" | tr ' ' '\n' | sed -n "s/^versionCode='\([0-9]*\)'$/\1/p")"
+            VNAME="$(printf '%s' "$BADGING_LINE" | tr ' ' '\n' | sed -n "s/^versionName='\([^']*\)'$/\1/p")"
+            [ "$CODE" = "$EXPECT_CODE" ] || { echo "::error::$name versionCode=$CODE，期望 $EXPECT_CODE"; exit 1; }
+            [ "$VNAME" = "$EXPECT_NAME" ] || { echo "::error::$name versionName=$VNAME，期望 $EXPECT_NAME"; exit 1; }
+
+            # 3) 每个 split 必须恰好含一个 ABI 的内核 so
+            NSOS="$(unzip -l "$apk" | grep -cE "lib/[^/]+/libgojni\.so")"
+            [ "$NSOS" -eq 1 ] || { echo "::error::$name 含 $NSOS 个内核 so，应为 1"; exit 1; }
+
+            # 4) 内核配置必须随包
+            unzip -l "$apk" | grep -q "assets/config\.yaml" \
+              || { echo "::error::$name 缺少 assets/config.yaml"; exit 1; }
+
+            echo "   versionCode=$CODE versionName=$VNAME  so=$NSOS"
+          done
 
           echo "── 体积"
-          ls -lh "$APK"
+          ls -lh "$DIR"/*.apk
 
-      - name: Stage artifact
+      - name: Stage artifacts
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk \
-            "dist/flexclash-android-v${{ steps.ver.outputs.name }}.apk"
+          V="${{ steps.ver.outputs.name }}"
+          for apk in android/app/build/outputs/apk/release/*-release.apk; do
+            base="$(basename "$apk")"
+            abi="${base#app-}"
+            abi="${abi%-release.apk}"
+            cp "$apk" "dist/flexclash-android-v${V}-${abi}.apk"
+          done
           ls -lh dist/
 
       - name: Upload workflow artifact
@@ -217,19 +250,25 @@ jobs:
             | 版本号 | `${{ steps.ver.outputs.name }}` |
             | versionCode | `${{ steps.ver.outputs.code }}` |
             | 内核 | `${{ env.CORE_VERSION }}`（mihomo 1.19.32 补丁版） |
-            | ABI | `arm64-v8a` / `armeabi-v7a` / `x86_64`（通用包） |
+            | ABI | 三个 per-ABI 包：`arm64-v8a` / `armeabi-v7a` / `x86_64` |
             | minSdk | 26（Android 8.0） |
             | targetSdk | 37 |
 
-            ### 安装
+            ### 该下载哪个
 
-            下载下方 `flexclash-android-v${{ steps.ver.outputs.name }}.apk` 直接安装即可。
-            通用包内含三套 ABI 内核，体积较大；仅现代真机（arm64）用户可按需精简。
+            | 设备 | 选择 |
+            |---|---|
+            | 绝大多数现代真机（2017 年后） | `arm64-v8a` |
+            | 老旧 32 位 ARM 设备 | `armeabi-v7a` |
+            | 模拟器 / x86 平板 | `x86_64` |
+
+            不确定时在设备上执行 `adb shell getprop ro.product.cpu.abi` 查看。
+            三个包的 versionCode 完全一致，彼此覆盖安装不会触发降级拒绝。
 
             ### 校验签名
 
             ```bash
-            apksigner verify --print-certs flexclash-android-v${{ steps.ver.outputs.name }}.apk
+            apksigner verify --print-certs flexclash-android-v${{ steps.ver.outputs.name }}-arm64-v8a.apk
             ```
 
             签名指纹应与历史版本保持一致；若不一致，说明安装包来源非本仓库。
