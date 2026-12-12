@@ -1,0 +1,223 @@
+name: Release
+
+# 触发方式：
+#   1) 推送 v* 标签（推荐）—— git tag v0.1.0 && git push origin v0.1.0
+#   2) Actions 页面手动触发，可指定版本号
+#
+# 产物：app-release.apk（三 ABI 通用包）+ GitHub Release 页面。
+# 签名：使用仓库 Secrets 中的专用 release keystore，绝不复用 debug 签名。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（不含 v 前缀，如 0.1.0）。留空则生成 0.0.0-dev.<run> 预发布版"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # env.sh 的自检日志在 CI 里噪音太大，静默但仍会校验失败
+  FLEXCLASH_ENV_QUIET: "1"
+  # 与 scripts/build-core.sh 的 CORE_VERSION 默认值保持一致
+  CORE_VERSION: flexclash-mihomo-v1.19.32
+  GOLANG_X_MOBILE: golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+  GOLANG_X_GOBIND: golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+
+jobs:
+  release:
+    name: Build & Publish APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # 需要完整历史：versionCode 由提交总数派生，shallow clone 会算错
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: ver
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.version }}" ]; then
+            NAME="${{ inputs.version }}"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            NAME="${GITHUB_REF#refs/tags/v}"
+          else
+            NAME="0.0.0-dev.${{ github.run_number }}"
+          fi
+          # versionCode 必须单调递增且与版本号无关地稳定增长，否则已安装用户无法升级
+          CODE="$(git rev-list --count HEAD)"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "::notice title=版本::versionName=$NAME  versionCode=$CODE"
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go-core/go.mod
+          cache-dependency-path: go-core/go.sum
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          set -euo pipefail
+          # compileSdk 37 对应 platforms;android-37.0（不是 android-37）
+          sdkmanager --install \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;28.2.13676358"
+
+      - name: Cache Go build & gomobile
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gomobile-${{ runner.os }}-${{ hashFiles('go-core/go.sum') }}
+          restore-keys: |
+            gomobile-${{ runner.os }}-
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle.kts') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Install gomobile toolchain
+        run: |
+          set -euo pipefail
+          go install "$GOLANG_X_MOBILE"
+          go install "$GOLANG_X_GOBIND"
+          gomobile version || true
+
+      - name: Build Go core (3 ABIs)
+        # 首次 20–45 分钟；命中 Go 缓存后显著加快。
+        # 脚本内含 gofmt / go vet / go build 三重预检，任一项失败即中断。
+        run: bash scripts/build-core.sh
+
+      - name: Verify core artifact
+        run: |
+          set -euo pipefail
+          AAR=android/app/libs/libclash.aar
+          test -f "$AAR" || { echo "::error::libclash.aar 未生成"; exit 1; }
+          ls -lh "$AAR"
+          unzip -l "$AAR" | grep -E "jni/.+libgojni\.so"
+
+      - name: Decode release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.FLEXCLASH_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/secrets"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/secrets/release.jks"
+          # 只打印指纹用于核对，绝不回显密钥内容
+          keytool -list -keystore "$RUNNER_TEMP/secrets/release.jks" \
+            -storepass "${{ secrets.FLEXCLASH_KEYSTORE_PASSWORD }}" 2>/dev/null | tail -2
+
+      - name: Build release APK
+        env:
+          FLEXCLASH_KEYSTORE: ${{ runner.temp }}/secrets/release.jks
+          FLEXCLASH_KEYSTORE_PASSWORD: ${{ secrets.FLEXCLASH_KEYSTORE_PASSWORD }}
+          FLEXCLASH_KEY_ALIAS: ${{ secrets.FLEXCLASH_KEY_ALIAS }}
+          FLEXCLASH_KEY_PASSWORD: ${{ secrets.FLEXCLASH_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -PversionCode="${{ steps.ver.outputs.code }}" \
+            -PversionName="${{ steps.ver.outputs.name }}"
+
+      - name: Verify APK signature & metadata
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "::error::未生成 $APK"; exit 1; }
+          BT="$ANDROID_HOME/build-tools/37.0.0"
+
+          echo "── 签名校验（必须为 release keystore，不能是 debug）"
+          "$BT/apksigner" verify --print-certs "$APK" | head -5
+          "$BT/apksigner" verify "$APK" || { echo "::error::APK 签名无效"; exit 1; }
+
+          echo "── 版本元数据"
+          "$BT/aapt2" dump badging "$APK" | head -1
+
+          echo "── 内核库与资源完整性"
+          unzip -l "$APK" | grep -E "libgojni\.so|assets/config\.yaml" \
+            || { echo "::error::APK 缺少 libgojni.so 或 assets/config.yaml"; exit 1; }
+
+          echo "── 体积"
+          ls -lh "$APK"
+
+      - name: Stage artifact
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk \
+            "dist/flexclash-android-v${{ steps.ver.outputs.name }}.apk"
+          ls -lh dist/
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flexclash-android-v${{ steps.ver.outputs.name }}
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.name }}
+          name: FlexClash Android v${{ steps.ver.outputs.name }}
+          files: dist/*.apk
+          draft: false
+          # 版本号含 - 视为预发布（如 0.0.0-dev.12）
+          prerelease: ${{ contains(steps.ver.outputs.name, '-') }}
+          generate_release_notes: true
+          body: |
+            ## FlexClash Android v${{ steps.ver.outputs.name }}
+
+            | 项目 | 值 |
+            |---|---|
+            | 版本号 | `${{ steps.ver.outputs.name }}` |
+            | versionCode | `${{ steps.ver.outputs.code }}` |
+            | 内核 | `${{ env.CORE_VERSION }}`（mihomo 1.19.32 补丁版） |
+            | ABI | `arm64-v8a` / `armeabi-v7a` / `x86_64`（通用包） |
+            | minSdk | 26（Android 8.0） |
+            | targetSdk | 37 |
+
+            ### 安装
+
+            下载下方 `flexclash-android-v${{ steps.ver.outputs.name }}.apk` 直接安装即可。
+            通用包内含三套 ABI 内核，体积较大；仅现代真机（arm64）用户可按需精简。
+
+            ### 校验签名
+
+            ```bash
+            apksigner verify --print-certs flexclash-android-v${{ steps.ver.outputs.name }}.apk
+            ```
+
+            签名指纹应与历史版本保持一致；若不一致，说明安装包来源非本仓库。

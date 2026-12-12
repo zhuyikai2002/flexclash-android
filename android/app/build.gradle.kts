@@ -4,6 +4,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// ── 版本号 ──────────────────────────────────────────────────
+// CI 由 tag 推导后经 -PversionCode / -PversionName 注入；本地构建沿用默认值。
+// 之所以走 -P 而不是写死：versionCode 必须单调递增，写死会让每个发行版都撞同一个值，
+// 导致已安装用户无法升级。
+val appVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 1
+val appVersionName = providers.gradleProperty("versionName").orNull ?: "0.1.0"
+
 android {
     namespace = "com.flexclash.android"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -12,13 +19,29 @@ android {
         applicationId = "com.flexclash.android"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     signingConfigs {
-        // 内部发布使用 debug 签名，便于在模拟器/真机安装验收（M4）。
-        // 正式对外分发必须替换为自有 keystore，且不得入库。
+        // ① 正式发布签名：CI 从 GitHub Secrets 还原 keystore 后经环境变量注入。
+        //    keystore 本体不入库（见 .gitignore 的 *.jks / *.keystore）。
+        //    仅当四个变量齐备且文件真实存在时才注册，避免本地误判。
+        val ciKeystorePath = System.getenv("FLEXCLASH_KEYSTORE")
+        val ciKeystoreReady = !ciKeystorePath.isNullOrBlank() &&
+            file(ciKeystorePath).exists() &&
+            !System.getenv("FLEXCLASH_KEYSTORE_PASSWORD").isNullOrBlank()
+        if (ciKeystoreReady) {
+            create("release") {
+                storeFile = file(ciKeystorePath!!)
+                storePassword = System.getenv("FLEXCLASH_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FLEXCLASH_KEY_ALIAS")
+                keyPassword = System.getenv("FLEXCLASH_KEY_PASSWORD")
+            }
+        }
+
+        // ② 本地兜底：内部验收用 debug 签名，便于在模拟器/真机安装（M4）。
+        //    正式对外分发走上面的 release 签名，二者不可混用（签名不同无法覆盖升级）。
         create("internal") {
             storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
             storePassword = "android"
@@ -39,7 +62,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("internal")
+            // 有正式签名用正式签名，否则本机回退 debug（CI 流水线始终注入正式签名）
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("internal")
         }
     }
 

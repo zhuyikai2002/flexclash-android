@@ -87,7 +87,7 @@
 |---|---|---|
 | 芯片/系统 | `arm64` / macOS 26.2 (Build 25C56) | Apple M4 |
 | Go | `go1.27.2 darwin/arm64` @ `/opt/homebrew/bin/go` | 满足 mihomo 的 `go 1.20` 要求 |
-| GOPATH | `/Users/rik/go` | |
+| GOPATH | `$HOME/go` | 随用户主目录，换机无需改文档 |
 | GOPROXY | `https://goproxy.cn,direct` | 国内加速，已配置 |
 | Homebrew | `/opt/homebrew/bin/brew` | 可用于装 JDK/SDK 辅助 |
 | Android Studio | `/Applications/Android Studio.app` | 仅 IDE，**SDK 未安装** |
@@ -206,7 +206,7 @@
 ## 4. 目录结构规划
 
 ```
-/Users/rik/flexclash/
+flexclash-android/                       ← 仓库根（本机为 ~/flexclash-a）
 ├── FLEXCLASH_ANDROID_BLUEPRINT.md      ★ 本文件 · 唯一架构权威
 ├── README.md
 ├── .gitignore

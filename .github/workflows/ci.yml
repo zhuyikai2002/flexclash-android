@@ -1,0 +1,81 @@
+name: CI
+
+# 日常质量门禁：不产出安装包，只做「零警告」静态校验。
+# 完整打包与签名见 release.yml（由 v* 标签触发）。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-core:
+    name: Go core (gofmt / vet / build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-core/go.mod
+          cache-dependency-path: go-core/go.sum
+
+      - name: gofmt
+        # 仅校验自研代码 go-core/mobile；third_party 为上游补丁副本，
+        # 保持其原始格式以便与上游 diff（ADR-031）。
+        run: |
+          set -euo pipefail
+          UNFMT="$(gofmt -l go-core/mobile)"
+          if [ -n "$UNFMT" ]; then
+            echo "::error::以下文件未格式化，请执行 gofmt -w"
+            echo "$UNFMT"
+            exit 1
+          fi
+
+      - name: go vet
+        run: cd go-core && go vet ./...
+
+      - name: go build
+        run: cd go-core && go build ./...
+
+      - name: go test
+        # mobile 包内有 panic_guard_test.go，必须跑通（guarded 调用不得穿透到 JNI）
+        run: cd go-core && go test ./mobile/...
+
+  workflows:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-core/go.mod
+
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@latest
+
+      - name: Lint workflows
+        run: "$(go env GOPATH)/bin/actionlint -color"
+
+  shellcheck:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        # -S warning：挡住真问题（未处理 cd、未加引号变量等），
+        # 放过 SC2012/SC2317 这类在本工程刻意的写法（见 env.sh 的 NDK 版本探测）。
+        run: shellcheck -x -S warning --color=always scripts/*.sh

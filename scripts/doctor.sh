@@ -5,7 +5,7 @@
 # 用法: bash scripts/doctor.sh
 
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || { echo "[FATAL] 无法进入仓库根目录"; exit 1; }
 # shellcheck source=scripts/env.sh
 source scripts/env.sh >/dev/null 2>&1 || true
 
