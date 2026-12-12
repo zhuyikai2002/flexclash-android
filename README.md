@@ -61,9 +61,9 @@ AGP 9.x 支持 JDK 17–21；系统 JDK 24 / Android Studio 自带 JBR 25 会触
 ### 触发方式
 
 ```bash
-# 推荐：打标签即发布
-git tag v0.1.0
-git push origin v0.1.0
+# 推荐：打标签即发布（标签名即 versionName）
+git tag v0.1.2
+git push origin v0.1.2
 ```
 
 也可在 Actions 页面手动触发 `Release` workflow，并指定版本号。
@@ -74,12 +74,42 @@ git push origin v0.1.0
 
 1. 安装 JDK 17 / Go 1.27.2 / Android SDK（`platforms;android-37.0`、`build-tools;37.0.0`、`ndk;28.2.13676358`）
 2. `scripts/build-core.sh` 交叉编译三 ABI 内核 → `libclash.aar`（内含 gofmt / go vet / go build 三重预检）
-3. 从 Secrets 还原专用 release keystore，`./gradlew assembleRelease` 签名出包
-4. `apksigner verify` 校验签名 + `aapt2` 校验版本元数据 + 校验 `libgojni.so` 与 `assets/config.yaml`
-5. 创建 GitHub Release 并附 APK
+3. 从 Secrets 还原专用 release keystore，`./gradlew assembleRelease -PsplitAbi=true` 签名出 **3 个 per-ABI 包**
+4. 对每个包做硬门禁校验，任一失败即中断：`apksigner verify`（拒绝非正式签名）/
+   `versionCode` 与 `versionName` 等于注入值 / 恰好含一个 ABI 的 `libgojni.so` / `assets/config.yaml` 存在
+5. 创建 GitHub Release 并附 3 个 APK
 
-版本号规则：`versionName` 取自标签（`v0.1.0` → `0.1.0`），`versionCode` 取提交总数，
-保证跨版本单调递增——否则已安装用户无法覆盖升级。
+### 版本号规则
+
+- `versionName` 取自标签（`v0.1.1` → `0.1.1`）
+- `versionCode = major*10⁶ + minor*10³ + patch`（`0.1.2` → `1002`），由版本号确定性推导。
+  **不能用提交总数**——历史一旦 squash / rebase 删减提交，值就会倒退，
+  Android 会以 `INSTALL_FAILED_VERSION_DOWNGRADE` 拒装，而 CI 依然全绿。
+- 流水线带守卫：`versionCode` 低于任何历史 `v*` 标签的推导值时直接失败。
+
+### 下载与安装
+
+| 设备 | 应下载 |
+|---|---|
+| 绝大多数现代真机（2017 年后） | `...-arm64-v8a.apk` |
+| 老旧 32 位 ARM 设备 | `...-armeabi-v7a.apk` |
+| 模拟器 / x86 平板 | `...-x86_64.apk` |
+
+不确定时执行 `adb shell getprop ro.product.cpu.abi`。三个包 `versionCode` 完全一致，
+彼此覆盖安装不会触发降级拒绝；同一设备只需持续跟随对应 ABI 的包。
+
+### 本地出 release 包
+
+```bash
+cd android
+./gradlew assembleRelease -PsplitAbi=true -PversionCode=1002 -PversionName=0.1.2
+# 产物：app/build/outputs/apk/release/app-<abi>-release.apk
+```
+
+省略 `-PsplitAbi=true` 时只产出单个 `app-release.apk`（含全部 ABI，约 211MB）——
+**本地日常构建保持默认关闭**，否则 `assembleDebug` 也会变成 3 个分包，影响装机验收。
+未注入 `FLEXCLASH_KEYSTORE*` 环境变量时自动回退 debug 签名，本地无需 Secrets。
+
 
 ### 必需的仓库 Secrets
 

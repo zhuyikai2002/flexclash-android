@@ -1,0 +1,19 @@
+version: 2
+# 只跟踪 Actions 版本漂移。
+# 动因：本项目已两次被上游变更打中——android-actions/setup-android@v3 默认
+# 安装已废弃的 `tools` 包导致 SDK 安装 exit 1；setup-java@v4 停止维护并触发
+# Node20 弃用 annotation。靠人工定期查 release 太被动。
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      # 合并成一个 PR：这批 action 的升级验收必须整条流水线一起跑，
+      # 拆开会产生互相冲突的分支，也浪费构建配额。
+      actions:
+        patterns:
+          - "*"
