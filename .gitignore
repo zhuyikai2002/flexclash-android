@@ -18,7 +18,20 @@ go-core/vendor/
 .DS_Store
 
 # ── 本地工具链（不入库）────────────────────────────────────
-tools/
+# 必须锚定仓库根目录（前导 /）。裸写 tools/ 会匹配任意层级，
+# 导致 go-core/third_party/mihomo/transport/ssr/tools/ 下的
+# crypto.go / random.go / bufPool.go 被误伤，clone 后 go build 直接失败。
+/tools/
+
 # mihomo 补丁副本：由 go.mod 的 replace 指令指向，
 # 属源码而非构建产物，必须进 Git（ADR-031）
 !go-core/third_party/
+
+# ── IDE / 本地工作区（不入库）──────────────────────────────
+.idea/
+.vscode/
+.workbuddy/
+
+# ── 运行期抓取产物 ─────────────────────────────────────────
+*.log
+android/flexclash-traffic.txt
