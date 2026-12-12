@@ -66,7 +66,9 @@ jobs:
         run: go install github.com/rhysd/actionlint/cmd/actionlint@latest
 
       - name: Lint workflows
-        run: "$(go env GOPATH)/bin/actionlint -color"
+        run: |
+          set -euo pipefail
+          "$(go env GOPATH)/bin/actionlint" -color
 
   shellcheck:
     name: Shell scripts
