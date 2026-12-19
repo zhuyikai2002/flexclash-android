@@ -61,6 +61,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go-core/go.mod
+          # Same cache key as the go-core job. Without this, setup-go looks
+          # for go.sum at the repository root and logs "Dependencies file is
+          # not found", so every run re-downloads the module cache.
+          cache-dependency-path: go-core/go.sum
 
       - name: Install actionlint
         run: go install github.com/rhysd/actionlint/cmd/actionlint@latest
