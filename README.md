@@ -81,7 +81,7 @@ git push origin v0.1.2
 
 ### 版本号规则
 
-- `versionName` 取自标签（`v0.1.1` → `0.1.1`）
+- `versionName` 取自标签（`v0.1.2` → `0.1.2`）
 - `versionCode = major*10⁶ + minor*10³ + patch`（`0.1.2` → `1002`），由版本号确定性推导。
   **不能用提交总数**——历史一旦 squash / rebase 删减提交，值就会倒退，
   Android 会以 `INSTALL_FAILED_VERSION_DOWNGRADE` 拒装，而 CI 依然全绿。

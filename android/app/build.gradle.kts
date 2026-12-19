@@ -9,7 +9,7 @@ plugins {
 // 之所以走 -P 而不是写死：versionCode 必须单调递增，写死会让每个发行版都撞同一个值，
 // 导致已安装用户无法升级。
 val appVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 1
-val appVersionName = providers.gradleProperty("versionName").orNull ?: "0.1.0"
+val appVersionName = providers.gradleProperty("versionName").orNull ?: "0.1.2"
 
 // ABI 拆分仅在显式传 -PsplitAbi=true 时启用（CI 发行构建用）。
 // 本地默认关闭：否则 app-debug.apk 会变成 3 个分 ABI 的包，
