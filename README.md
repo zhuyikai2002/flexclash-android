@@ -62,8 +62,8 @@ AGP 9.x 支持 JDK 17–21；系统 JDK 24 / Android Studio 自带 JBR 25 会触
 
 ```bash
 # 推荐：打标签即发布（标签名即 versionName）
-git tag v0.1.2
-git push origin v0.1.2
+git tag v0.1.3
+git push origin v0.1.3
 ```
 
 也可在 Actions 页面手动触发 `Release` workflow，并指定版本号。
@@ -81,8 +81,8 @@ git push origin v0.1.2
 
 ### 版本号规则
 
-- `versionName` 取自标签（`v0.1.2` → `0.1.2`）
-- `versionCode = major*10⁶ + minor*10³ + patch`（`0.1.2` → `1002`），由版本号确定性推导。
+- `versionName` 取自标签（`v0.1.3` → `0.1.3`）
+- `versionCode = major*10⁶ + minor*10³ + patch`（`0.1.3` → `1003`），由版本号确定性推导。
   **不能用提交总数**——历史一旦 squash / rebase 删减提交，值就会倒退，
   Android 会以 `INSTALL_FAILED_VERSION_DOWNGRADE` 拒装，而 CI 依然全绿。
 - 流水线带守卫：`versionCode` 低于任何历史 `v*` 标签的推导值时直接失败。
