@@ -261,6 +261,20 @@ jobs:
           path: dist/*.apk
           retention-days: 30
 
+      - name: Compose release body
+        # release_notes.md is the single source of truth for the human-facing
+        # notes. The placeholders are resolved here because the file is read at
+        # runtime -- GitHub expressions inside it would stay literal text.
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          sed \
+            -e "s|{{VERSION}}|${{ steps.ver.outputs.name }}|g" \
+            -e "s|{{CODE}}|${{ steps.ver.outputs.code }}|g" \
+            -e "s|{{CORE_VERSION}}|${CORE_VERSION}|g" \
+            release_notes.md > dist/release-body.md
+          wc -l dist/release-body.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -271,33 +285,8 @@ jobs:
           # 版本号含 - 视为预发布（如 0.0.0-dev.12）
           prerelease: ${{ contains(steps.ver.outputs.name, '-') }}
           generate_release_notes: true
-          body: |
-            ## FlexClash Android v${{ steps.ver.outputs.name }}
-
-            | 项目 | 值 |
-            |---|---|
-            | 版本号 | `${{ steps.ver.outputs.name }}` |
-            | versionCode | `${{ steps.ver.outputs.code }}` |
-            | 内核 | `${{ env.CORE_VERSION }}`（mihomo 1.19.32 补丁版） |
-            | ABI | 三个 per-ABI 包：`arm64-v8a` / `armeabi-v7a` / `x86_64` |
-            | minSdk | 26（Android 8.0） |
-            | targetSdk | 37 |
-
-            ### 该下载哪个
-
-            | 设备 | 选择 |
-            |---|---|
-            | 绝大多数现代真机（2017 年后） | `arm64-v8a` |
-            | 老旧 32 位 ARM 设备 | `armeabi-v7a` |
-            | 模拟器 / x86 平板 | `x86_64` |
-
-            不确定时在设备上执行 `adb shell getprop ro.product.cpu.abi` 查看。
-            三个包的 versionCode 完全一致，彼此覆盖安装不会触发降级拒绝。
-
-            ### 校验签名
-
-            ```bash
-            apksigner verify --print-certs flexclash-android-v${{ steps.ver.outputs.name }}-arm64-v8a.apk
-            ```
-
-            签名指纹应与历史版本保持一致；若不一致，说明安装包来源非本仓库。
+          # Rendered by the "Compose release body" step above.
+          body_path: dist/release-body.md
+          # A re-run must not replace the hand-written notes with the
+          # auto-generated commit list.
+          append_body: true
