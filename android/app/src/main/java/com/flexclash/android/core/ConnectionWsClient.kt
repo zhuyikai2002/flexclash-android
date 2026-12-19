@@ -1,7 +1,14 @@
 package com.flexclash.android.core
 
+import android.os.SystemClock
 import android.util.Log
 import com.flexclash.android.ui.model.TrafficSnapshot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -40,14 +47,54 @@ data class Connection(
  * `/connections` 每秒推送**全量**连接数组（非增量），因此：
  * - 每帧都整体替换 `StateFlow<List<Connection>>`，让 Compose 依 key 做差量刷新（ADR-017）；
  * - 解析只取 UI 需要的字段，避免把整个 JSON 传给重组层。
+ *
+ * 断线自愈：`connect()` 之后，`onFailure` / `onClosed` 都会按指数退避
+ * （500 ms → 10 s）自动重连，直到 `disconnect()`；存活 ≥5 s 的连接会把
+ * 退避复位到最小值。策略与桌面 `core/ingest.rs` 一致。是否应该连接完全由
+ * [wantConnected] 决定 —— 内核停止或应用退到后台时 CoreBridge 会调用
+ * `disconnect()`，因此不会在后台空转重连。
  */
 class ConnectionWsClient(
     private val onConnections: (List<Connection>) -> Unit,
     private val onTraffic: (TrafficSnapshot) -> Unit,
 ) {
 
-    private var client: OkHttpClient? = null
+    /**
+     * One client for the whole process.
+     *
+     * This used to be built inside `connect()` and shut down in `disconnect()`,
+     * so every foreground/background cycle allocated a new dispatcher and
+     * thread pool only to tear it down again. The client is stateless with
+     * respect to the socket; only [socket] changes per connection.
+     */
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    @Volatile
     private var socket: WebSocket? = null
+
+    /** 重连调度器的作用域；由 CoreBridge 持有，生命周期与进程一致。 */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * `connect()` 置 true，`disconnect()` 置 false。它既表示“应该保持连接”，
+     * 也是唯一允许安排重连的闸门：主动断开（内核停止 / 退到后台）后，
+     * 迟到的 onFailure 不得再拉起新连接。
+     */
+    @Volatile
+    private var wantConnected = false
+
+    private var reconnectJob: Job? = null
+    private var backoffMs = RECONNECT_MIN_MS
+
+    /** `onOpen` 时刻（elapsedRealtime）；0 表示当前 socket 尚未连上。 */
+    @Volatile
+    private var openedAtMs = 0L
 
     /** 本次进程的控制面密钥，由宿主生成并注入内核。 */
     val secret: String = UUID.randomUUID().toString()
@@ -69,21 +116,34 @@ class ConnectionWsClient(
 
     val isConnected: Boolean get() = socket != null
 
-    /** 建立连接。重复调用安全 —— 先断开旧连接。 */
+    /** 建立连接并保持。重复调用安全 —— 会替换现有连接并取消待执行的重连。 */
+    @Synchronized
     fun connect() {
-        disconnect()
-        val ok = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
-        client = ok
+        wantConnected = true
+        reconnectJob?.cancel()
+        reconnectJob = null
+        backoffMs = RECONNECT_MIN_MS
+        openSocketLocked()
+    }
+
+    /**
+     * 建 socket 并挂上监听器。调用方必须持有本对象监视器。
+     *
+     * 计数器在每次（重）连时重置：内核重启后 `/connections` 的累计字节会
+     * 从 0 重新开始，沿用旧基准会让速率停在最后一帧，直到新值反超旧值。
+     */
+    private fun openSocketLocked() {
+        socket?.cancel()
+        socket = null
+        resetRateCounters()
+        openedAtMs = 0L
 
         val url = "ws://127.0.0.1:$CONTROLLER_PORT/connections?token=$secret"
-        socket = ok.newWebSocket(
+        socket = client.newWebSocket(
             Request.Builder().url(url).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    openedAtMs = SystemClock.elapsedRealtime()
                     Log.i(TAG, "connection stream connected")
                 }
 
@@ -100,22 +160,91 @@ class ConnectionWsClient(
                     response: Response?,
                 ) {
                     Log.w(TAG, "connection stream failed: ${t.message}")
+                    onSocketLost(webSocket)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     Log.i(TAG, "connection stream closed: $code")
+                    onSocketLost(webSocket)
                 }
             },
         )
     }
 
-    /** 主动断开。幂等。 */
+    /** 主动断开并停止重连。幂等。 */
+    @Synchronized
     fun disconnect() {
-        socket?.close(NORMAL_CLOSURE, "lifecycle")
+        wantConnected = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        backoffMs = RECONNECT_MIN_MS
+        openedAtMs = 0L
+
+        val current = socket
         socket = null
-        client?.dispatcher?.executorService?.shutdown()
-        client?.connectionPool?.evictAll()
-        client = null
+        current?.close(NORMAL_CLOSURE, "lifecycle")
+        // Drop idle sockets from the shared pool; the WebSocket itself is
+        // already upgraded and not pooled, so the client stays usable.
+        // Guarded so an idle disconnect never creates the lazy client.
+        if (current != null) client.connectionPool.evictAll()
+        resetRateCounters()
+    }
+
+    /**
+     * 单个 socket 丢失后的统一入口。
+     *
+     * - 只有当前 socket 的事件可以清空字段：旧 socket 的迟到回调不得影响
+     *   新建立的连接；
+     * - 只有 [wantConnected] 为 true 时才安排重连（主动断开不重连）；
+     * - 存活 ≥ [STABLE_SESSION_MS] 的连接视为健康，退避复位；
+     *   否则指数翻倍（`interval` 语义与桌面 ingest 一致）。
+     */
+    private fun onSocketLost(dead: WebSocket) {
+        val livedMs = openedAtMs.let {
+            if (it == 0L) null else SystemClock.elapsedRealtime() - it
+        }
+
+        synchronized(this) {
+            // A late callback from a replaced socket must not disturb the
+            // connection that replaced it. `socket == null` still counts as
+            // "this one died", because it may be cleared just before a
+            // replacement is assigned.
+            if (socket !== dead && socket != null) return
+            socket = null
+            openedAtMs = 0L
+            if (!wantConnected) return
+            scheduleReconnectLocked(livedMs)
+        }
+    }
+
+    /**
+     * 安排一次重连。调用方必须持有本对象监视器。
+     *
+     * 退避的翻倍放在这里而不是 [onSocketLost]：同一 socket 的重复事件在
+     * job 已排队时会直接被丢弃，退避不会被翻倍两次。
+     */
+    private fun scheduleReconnectLocked(livedMs: Long?) {
+        if (socket != null) return
+        if (reconnectJob?.isActive == true) return
+
+        backoffMs = if (livedMs != null && livedMs >= STABLE_SESSION_MS) {
+            RECONNECT_MIN_MS
+        } else {
+            (backoffMs * 2).coerceAtMost(RECONNECT_MAX_MS)
+        }
+
+        val waitMs = backoffMs
+        reconnectJob = scope.launch {
+            delay(waitMs)
+            synchronized(this@ConnectionWsClient) {
+                if (!wantConnected || socket != null) return@launch
+                openSocketLocked()
+            }
+        }
+    }
+
+    /** 重置帧间字节基准。调用方持有监视器或处于 socket 丢失回调中。 */
+    private fun resetRateCounters() {
         lastSumUp = -1L
         lastSumDown = -1L
         accUp = 0L
@@ -197,5 +326,12 @@ class ConnectionWsClient(
         const val TAG = "ConnectionWsClient"
         const val CONTROLLER_PORT = 9090
         const val NORMAL_CLOSURE = 1000
+
+        /** 重连退避下限 / 上限（与桌面 `core/ingest.rs` 对齐）。 */
+        const val RECONNECT_MIN_MS = 500L
+        const val RECONNECT_MAX_MS = 10_000L
+
+        /** 连接存活超过该时长，下一次重连从退避下限重新开始。 */
+        const val STABLE_SESSION_MS = 5_000L
     }
 }
