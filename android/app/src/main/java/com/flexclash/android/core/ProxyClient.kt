@@ -1,9 +1,16 @@
 package com.flexclash.android.core
 
+import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -116,6 +123,17 @@ class ProxyClient(
             .dispatcher(Dispatcher().apply { maxRequests = 16; maxRequestsPerHost = 16 })
             .build()
     }
+
+    /**
+     * 长连接专用客户端，进程内复用。
+     *
+     * 与 [http] 分开的原因：长连接不能有读超时，且不该占用 REST 的连接池
+     * （否则一条永不关闭的流会饿死所有普通请求 —— ADR-016 实测踩过）。
+     * 每次订阅都新建 client 会反复创建线程池；复用同一个实例后，关闭某条
+     * socket 不影响其他流。
+     */
+    private val streamClientLazy = lazy { newStreamClient() }
+    private val streamClient: OkHttpClient by streamClientLazy
 
     /** 批量测速的并发上限。 */
     private val gate = Semaphore(MAX_CONCURRENCY)
@@ -348,7 +366,7 @@ class ProxyClient(
         }
 
     /**
-     * 订阅内核内存（`ws://127.0.0.1:9090/memory`）。
+     * 订阅内核内存（`ws://127.0.0.1:9090/memory`），并自行维持连接。
      *
      * ★★ 为什么必须用 WebSocket 而不是 HTTP GET（实测踩过的坑）：
      * mihomo 的 `/memory` **不是查询端点，而是每秒 flush 一次的无限流**
@@ -357,40 +375,133 @@ class ProxyClient(
      * ——因为连接始终在正常传输数据，「读超时」条件不成立。
      * 实测症状：`fetchMemory()` 永久阻塞，并把整个 OkHttp 连接池占死。
      *
-     * 正确做法与 `/connections` 一致：升级为 WebSocket，逐帧解析 `{inuse, oslimit}`。
-     *
-     * @return 关闭句柄（调用方负责在生命周期结束时 close）。
+     * 控制面重建（模式切换、内核重启）会让这条流断开。返回的
+     * [MemoryStream] 按 500 ms → 10 s 指数退避自动重连，连接存活 ≥5 s
+     * 后退避复位；[MemoryStream.close] 之后不再重连。调用方只需在生命周期
+     * 结束时 close，不需要感知重连。
      */
-    fun subscribeMemory(onUpdate: (MemoryUsage) -> Unit): WebSocket {
-        val wsClient = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS) // 长连接，不设读超时
-            .retryOnConnectionFailure(true)
-            .build()
-        return wsClient.newWebSocket(
-            Request.Builder().url("$WS_BASE/memory?token=${secretProvider()}").build(),
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
-                    Log.i(TAG, "memory stream connected")
-                }
+    fun subscribeMemory(onUpdate: (MemoryUsage) -> Unit): MemoryStream =
+        MemoryStream(onUpdate)
 
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    runCatching {
-                        val obj = JSONObject(text)
-                        onUpdate(
-                            MemoryUsage(
-                                inuseBytes = obj.optLong("inuse", 0L),
-                                osLimitBytes = obj.optLong("oslimit", 0L),
-                            ),
-                        )
-                    }
-                }
+    /**
+     * `/memory` 推送流的自愈订阅。
+     *
+     * 线程模型与 [ConnectionWsClient] 一致：OkHttp 回调线程只做调度，
+     * 实际建连在 [scope] 的 IO 线程上，因此不会阻塞监听器。
+     */
+    inner class MemoryStream(
+        private val onUpdate: (MemoryUsage) -> Unit,
+    ) : AutoCloseable {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private var socket: WebSocket? = null
+        private var reconnectJob: Job? = null
+        private var backoffMs = RECONNECT_MIN_MS
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
-                    Log.w(TAG, "memory stream failed: ${t.message}")
+        /** `onOpen` 时刻（elapsedRealtime）；0 表示当前 socket 尚未连上。 */
+        @Volatile
+        private var openedAtMs = 0L
+
+        /** `true` 表示应当保持连接；[close] 之后为 `false`，迟到的回调不再重连。 */
+        @Volatile
+        private var wantConnected = true
+
+        private val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                openedAtMs = SystemClock.elapsedRealtime()
+                Log.i(TAG, "memory stream connected")
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                runCatching {
+                    val obj = JSONObject(text)
+                    onUpdate(
+                        MemoryUsage(
+                            inuseBytes = obj.optLong("inuse", 0L),
+                            osLimitBytes = obj.optLong("oslimit", 0L),
+                        ),
+                    )
                 }
-            },
-        )
+            }
+
+            override fun onFailure(
+                webSocket: WebSocket,
+                t: Throwable,
+                response: okhttp3.Response?,
+            ) {
+                Log.w(TAG, "memory stream failed: ${t.message}")
+                onLost(webSocket)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                Log.i(TAG, "memory stream closed: $code")
+                onLost(webSocket)
+            }
+        }
+
+        // Must run after `listener` is initialized: property initializers and
+        // `init` blocks execute in declaration order, and openLocked() reads it.
+        init {
+            synchronized(this) { openLocked() }
+        }
+
+        /** 建立连接；调用方必须持有本对象监视器。 */
+        private fun openLocked() {
+            socket?.cancel()
+            socket = null
+            openedAtMs = 0L
+            socket = streamClient.newWebSocket(
+                Request.Builder().url("$WS_BASE/memory?token=${secretProvider()}").build(),
+                listener,
+            )
+        }
+
+        private fun onLost(dead: WebSocket) {
+            val livedMs = openedAtMs.let {
+                if (it == 0L) null else SystemClock.elapsedRealtime() - it
+            }
+            synchronized(this) {
+                // 旧 socket 的迟到回调不得干扰已经替换它的新连接。
+                if (socket !== dead && socket != null) return
+                socket = null
+                openedAtMs = 0L
+                if (!wantConnected) return
+                scheduleReconnectLocked(livedMs)
+            }
+        }
+
+        private fun scheduleReconnectLocked(livedMs: Long?) {
+            if (socket != null) return
+            if (reconnectJob?.isActive == true) return
+
+            backoffMs = if (livedMs != null && livedMs >= STABLE_SESSION_MS) {
+                RECONNECT_MIN_MS
+            } else {
+                (backoffMs * 2).coerceAtMost(RECONNECT_MAX_MS)
+            }
+
+            val waitMs = backoffMs
+            reconnectJob = scope.launch {
+                delay(waitMs)
+                synchronized(this@MemoryStream) {
+                    if (!wantConnected || socket != null) return@launch
+                    openLocked()
+                }
+            }
+        }
+
+        /** 主动停止订阅。幂等；之后不再重连。 */
+        override fun close() {
+            synchronized(this) {
+                wantConnected = false
+                reconnectJob?.cancel()
+                reconnectJob = null
+                val current = socket
+                socket = null
+                openedAtMs = 0L
+                current?.close(NORMAL_CLOSURE, "lifecycle")
+            }
+            scope.cancel()
+        }
     }
 
     /**
@@ -407,8 +518,7 @@ class ProxyClient(
         level: String,
         onLine: (CoreLogLine) -> Unit,
     ): WebSocket {
-        val wsClient = newStreamClient()
-        return wsClient.newWebSocket(
+        return streamClient.newWebSocket(
             Request.Builder()
                 .url("$WS_BASE/logs?level=$level&token=${secretProvider()}")
                 .build(),
@@ -462,6 +572,14 @@ class ProxyClient(
         runCatching {
             http.dispatcher.executorService.shutdown()
             http.connectionPool.evictAll()
+        }
+        // Only touch the long-lived client if a stream actually used it: the
+        // lazy initializer must not create a thread pool just to shut it down.
+        if (streamClientLazy.isInitialized()) {
+            runCatching {
+                streamClient.dispatcher.executorService.shutdown()
+                streamClient.connectionPool.evictAll()
+            }
         }
     }
 
@@ -539,6 +657,15 @@ class ProxyClient(
     private companion object {
         const val TAG = "ProxyClient"
         const val BASE = "http://127.0.0.1:9090"
+
+        const val NORMAL_CLOSURE = 1000
+
+        /** 重连退避下限 / 上限（与 [ConnectionWsClient] 对齐）。 */
+        const val RECONNECT_MIN_MS = 500L
+        const val RECONNECT_MAX_MS = 10_000L
+
+        /** 连接存活超过该时长，下一次重连从退避下限重新开始。 */
+        const val STABLE_SESSION_MS = 5_000L
 
         /** WebSocket 基址（控制面仅监听环回）。 */
         const val WS_BASE = "ws://127.0.0.1:9090"

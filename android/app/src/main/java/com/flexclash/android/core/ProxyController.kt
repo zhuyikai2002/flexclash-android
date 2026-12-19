@@ -64,8 +64,8 @@ class ProxyController(
 
     private val _memory = MutableStateFlow(MemoryUsage(0L, 0L))
 
-    /** 内存订阅句柄；非 null 表示正在订阅。 */
-    private var memorySocket: okhttp3.WebSocket? = null
+    /** 内存订阅句柄；非 null 表示正在订阅（内部自行处理断线重连）。 */
+    private var memoryStream: ProxyClient.MemoryStream? = null
 
     /** 内核内存占用（`GET /memory`）。 */
     val memory: StateFlow<MemoryUsage> = _memory.asStateFlow()
@@ -118,15 +118,16 @@ class ProxyController(
      * 控制面可用时再次调用本方法。
      */
     fun subscribeMemory() {
-        if (memorySocket != null) return
-        memorySocket = client.subscribeMemory { usage ->
+        if (memoryStream != null) return
+        // 句柄自己负责断线重连；这里只在启停/模式切换时整体收放。
+        memoryStream = client.subscribeMemory { usage ->
             _memory.value = usage
         }
     }
 
     fun unsubscribeMemory() {
-        memorySocket?.close(NORMAL_CLOSURE, "lifecycle")
-        memorySocket = null
+        memoryStream?.close()
+        memoryStream = null
         _memory.value = MemoryUsage(0L, 0L)
     }
 
@@ -204,6 +205,5 @@ class ProxyController(
         /** 延迟值约定：代表超时或不可达。 */
         const val TIMEOUT = -1
 
-        private const val NORMAL_CLOSURE = 1000
     }
 }
