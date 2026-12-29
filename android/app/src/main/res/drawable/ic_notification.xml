@@ -3,9 +3,15 @@
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
-    android:viewportHeight="24"
-    android:tint="#FFFFFFFF">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,2L4,5v6c0,5 3.4,9.4 8,11c4.6,-1.6 8,-6 8,-11V5L12,2zM12,11.5l2.5,2.5h-2v3h-3v-3h-2L12,11.5z" />
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.9"
+        android:scaleY="0.9"
+        android:translateX="-2.4"
+        android:translateY="-3.3">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M8,7 L11,14 C13,13.5 19,13.5 21,14 L24,7 C26,10 26,15 25,19 C24,25 20,27 16,27 C12,27 8,25 7,19 C6,15 6,10 8,7 Z M10,18 A2,2 0 1,0 14,18 A2,2 0 1,0 10,18 Z M18,18 A2,2 0 1,0 22,18 A2,2 0 1,0 18,18 Z" />
+    </group>
 </vector>
